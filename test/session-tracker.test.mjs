@@ -482,3 +482,69 @@ test('createSessionTracker clears one-shot schedule timer when SYSTEM_MESSAGE ar
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('createSessionTracker pauses duration in waiting state on ask_question and subtracts wait time after reply', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sp-waiting-'));
+  try {
+    const tUser = Date.parse('2026-12-02T02:30:00Z');
+    const tAsk = Date.parse('2026-12-02T02:32:00Z');       // 执行 2 分钟后发起询问
+    const tWaitingNow = Date.parse('2026-12-02T02:37:00Z'); // 等待了 5 分钟
+    const tReplyDone = Date.parse('2026-12-02T02:38:00Z');  // 6 分钟后用户回复完成
+    const tResumeNow = Date.parse('2026-12-02T02:39:00Z');  // 恢复执行 1 分钟后
+
+    const filePath = writeTranscript(dir, 'conv-ask', [
+      {
+        step_index: 10,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(tUser).toISOString(),
+        content: '<USER_REQUEST>\n修复线路与点位显示逻辑\n</USER_REQUEST>'
+      },
+      {
+        step_index: 11,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(tAsk).toISOString(),
+        content: '请确认以下口径：',
+        tool_calls: [{ name: 'ask_question', args: { questions: [] } }]
+      }
+    ], new Date(tAsk));
+
+    const tracker = createSessionTracker({ appDataDir: dir, env: {} });
+    const snapWaiting = await tracker.snapshot({ nowMs: tWaitingNow, useApi: false });
+    const wConv = snapWaiting.sessions[0];
+    assert.equal(wConv.status, 'waiting');
+    assert.equal(wConv.activityKind, 'waiting');
+    assert.equal(wConv.pausedElapsedMs, 120_000); // 冻结在 2 分钟，不随等待 5 分钟增加
+
+    // 用户回答完毕，继续执行工具
+    const { appendFileSync } = await import('node:fs');
+    appendFileSync(filePath, [
+      JSON.stringify({
+        step_index: 12,
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: new Date(tAsk).toISOString(),
+        content: `Created At: ${new Date(tAsk).toISOString()}\nCompleted At: ${new Date(tReplyDone).toISOString()}\nAnswer: Option 1`
+      }),
+      JSON.stringify({
+        step_index: 13,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(tReplyDone).toISOString(),
+        content: '已收到确认，继续执行。',
+        tool_calls: [{ name: 'edit_file', args: { Path: '/tmp/a.js' } }]
+      })
+    ].join('\n') + '\n', 'utf8');
+    utimesSync(filePath, new Date(tReplyDone), new Date(tReplyDone));
+
+    const snapResumed = await tracker.snapshot({ nowMs: tResumeNow, useApi: false });
+    const rConv = snapResumed.sessions[0];
+    assert.equal(rConv.status, 'running');
+    assert.equal(rConv.waitingPausedMs, 360_000); // 扣除了 6 分钟用户思考等待时间
+    // 有效耗时 = 9分钟总跨度 - 6分钟等待 = 3分钟 (180_000ms)
+    assert.equal(tResumeNow - rConv.activeTurnStartedAtMs, 180_000);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

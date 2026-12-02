@@ -32,7 +32,7 @@ A lightweight, zero-dependency Antigravity 2.0 plugin that makes **running conve
   - Displays a compact inline duration line below the grid (`Elapsed …` ticking every second for active tasks; `Last turn …` and cumulative duration for completed conversations).
 - **Accurate Active-State Tracking**
   - Combines the official local `ConversationService` API with incremental byte-offset `transcript.jsonl` parsing (millisecond updates even on multi-megabyte session logs).
-  - Recognizes both primary running turns (2×2 dot spinner) and **waiting-for-background-task** sessions (`>_` terminal indicator / `1 task running`), while automatically excluding persistent `IsDaemon: true` dev servers.
+  - Recognizes primary running turns (2×2 dot spinner), **waiting-for-background-task** sessions (`>_` terminal indicator / `1 task running`), and **waiting-for-input / confirmation** sessions (`ask_question` & approval prompts — automatically switches to amber highlight, pauses the timer while waiting, and deducts idle wait time upon resume), while excluding persistent `IsDaemon: true` dev servers.
 - **Plays Nicely with `agy-powertools`**
   - All injected DOM nodes are isolated with `data-agy-ext-root="agy-session-spotlight"`.
   - When `agy-powertools`'s hover preview card is visible, Session Spotlight automatically docks below it in compact mode to prevent overlap.
@@ -48,7 +48,13 @@ A lightweight, zero-dependency Antigravity 2.0 plugin that makes **running conve
 
 ## Installation
 
-### macOS / Linux
+### Option 1: Antigravity CLI (Recommended)
+
+```bash
+agy plugin install https://github.com/kittors/agy-session-spotlight
+```
+
+### Option 2: macOS / Linux Script
 
 Download and extract the latest archive from [Releases](https://github.com/kittors/agy-session-spotlight/releases) (or clone this repository), then run:
 
@@ -60,7 +66,7 @@ Download and extract the latest archive from [Releases](https://github.com/kitto
 ./install.sh --link
 ```
 
-### Windows (PowerShell)
+### Option 3: Windows (PowerShell)
 
 ```powershell
 # Copy install to %USERPROFILE%\.gemini\config\plugins\agy-session-spotlight

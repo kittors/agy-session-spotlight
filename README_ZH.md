@@ -32,7 +32,7 @@
   - 卡片下方以清爽紧凑的单行保留执行耗时（运行中每秒递增显示「已执行 …」，已完成显示「上次耗时 …」与多轮累计耗时）。
 - **精准的活跃态追踪（含后台任务 `>_`）**
   - 融合官方本地 `ConversationService` 接口与按字节偏移的增量 `transcript.jsonl` 解析（4MB+ 大日志轮询亦为毫秒级）。
-  - 同时支持识别主会话执行（四圆点）与**等待后台任务/子代理完成**（左侧 `>_` 终端图标 / `1 task running`），并自动过滤 `IsDaemon: true` 的常驻开发服务（如 Vite dev server），不产生误报。
+  - 同时识别主会话执行（四圆点）、**等待后台任务/子代理完成**（`>_` 终端图标 / `1 task running`）以及**待询问/待确认状态**（`ask_question` 提问或审批确认时自动切换为琥珀橙色高亮并暂停计时，用户回复继续后自动扣除等待发呆时长），同时自动过滤 `IsDaemon: true` 的常驻开发服务（如 Vite dev server）。
 - **与 `agy-powertools` 友好协同**
   - 全部注入节点遵循 `data-agy-ext-root="agy-session-spotlight"` 隔离约定；检测到 Powertools 悬停预览卡打开时，自动紧贴其下方切换为紧凑模式，零重叠冲突。
 - **双模式架构（附纯 CSS 零注入备选）**
@@ -47,7 +47,13 @@
 
 ## 安装方式
 
-### macOS / Linux
+### 方式一：Antigravity CLI 一键安装（推荐）
+
+```bash
+agy plugin install https://github.com/kittors/agy-session-spotlight
+```
+
+### 方式二：macOS / Linux 脚本安装
 
 从 [Releases](https://github.com/kittors/agy-session-spotlight/releases) 下载最新压缩包解压（或克隆本仓库），在项目目录运行：
 
@@ -59,7 +65,7 @@
 ./install.sh --link
 ```
 
-### Windows（PowerShell）
+### 方式三：Windows（PowerShell）
 
 ```powershell
 # 复制安装到 %USERPROFILE%\.gemini\config\plugins\agy-session-spotlight

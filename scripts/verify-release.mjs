@@ -20,6 +20,7 @@ const JS_FILES = [
 ];
 
 const ALLOWED_PLUGIN_FIELDS = new Set([
+  '$schema',
   'name',
   'description',
   'logo',
