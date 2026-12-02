@@ -489,3 +489,113 @@ test('does not misclassify trailing unread SVG badge as running terminal icon an
     api.destroy();
   }
 });
+
+test('renders collapsible active dock ordered waiting -> running -> completed, reuses nodes, and navigates on click', () => {
+  const { api, doc, win, row, link } = createFakeEnv({ sidebarBg: 'rgb(247, 247, 248)' });
+  win.location = { pathname: '/c/other-session' };
+  doc.hasFocus = () => true;
+
+  // 模拟原生侧栏顶部导航锚点（a[href="/customizations"]）
+  const sidebar = doc.querySelector('[data-testid="sidebar"]');
+  const navWrap = doc.createElement('div');
+  const customLink = doc.createElement('a');
+  customLink.setAttribute('href', '/customizations');
+  navWrap.appendChild(customLink);
+  sidebar.insertBefore(navWrap, row);
+
+  let nativeClickCount = 0;
+  link.click = () => { nativeClickCount++; };
+
+  // 给 FakeElement 补支持事件监听以验证 dock 点击行为
+  const attachClickSupport = () => {
+    for (const el of doc.querySelectorAll('.agy-sp-dock-head, .agy-sp-dock-item')) {
+      if (el._listeners) continue;
+      el._listeners = new Map();
+      el.addEventListener = (type, fn) => {
+        if (!el._listeners.has(type)) el._listeners.set(type, []);
+        el._listeners.get(type).push(fn);
+      };
+    }
+  };
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const el = origCreate(tag);
+    el._listeners = new Map();
+    el.addEventListener = (type, fn) => {
+      if (!el._listeners.has(type)) el._listeners.set(type, []);
+      el._listeners.get(type).push(fn);
+    };
+    return el;
+  };
+  attachClickSupport();
+
+  try {
+    const now = Date.now();
+    api.updateState({
+      settings: { enabled: true, showInlineTimer: true, showHoverDuration: true, highlightCompleted: true, showActiveDock: true, language: 'zh-CN' },
+      sessions: [
+        {
+          id: 'conv-done',
+          title: '已完成任务',
+          status: 'idle',
+          completedAtMs: now - 10_000,
+          lastTurnDurationMs: 120_000
+        },
+        {
+          id: 'conv-1',
+          title: '正在执行的任务',
+          status: 'running',
+          activityKind: 'main',
+          runStateSource: 'api',
+          activeTurnStartedAtMs: now - 30_000
+        },
+        {
+          id: 'conv-wait',
+          title: '待确认任务',
+          status: 'waiting',
+          activityKind: 'waiting',
+          pausedElapsedMs: 65_000
+        }
+      ]
+    });
+
+    const dock = doc.querySelector('[data-testid="agy-sp-active-dock"]');
+    assert.ok(dock, 'active dock should mount');
+    const items = dock.querySelectorAll('.agy-sp-dock-item');
+    assert.equal(items.length, 3);
+    // 严格按 橙(waiting) -> 蓝(running) -> 绿(completed) 排序
+    assert.deepEqual(
+      items.map(el => [el.getAttribute('data-conversation-id'), el.getAttribute('data-status')]),
+      [
+        ['conv-wait', 'waiting'],
+        ['conv-1', 'running'],
+        ['conv-done', 'completed']
+      ]
+    );
+
+    // 再次更新时 DOM 节点应原地复用（不破坏悬停与点击）
+    const firstRunningNode = items[1];
+    api.updateState({});
+    assert.equal(dock.querySelectorAll('.agy-sp-dock-item')[1], firstRunningNode);
+
+    // 点击 dock 中映射到原生行的条目应直接触发原生 link.click() 实现无刷新跳转
+    for (const fn of firstRunningNode._listeners.get('click') || []) {
+      fn({ preventDefault() {}, stopPropagation() {} });
+    }
+    assert.equal(nativeClickCount, 1);
+
+    // 点击折叠按钮后进入单行折叠态
+    const headBtn = dock.querySelector('[data-testid="agy-sp-dock-toggle"]');
+    for (const fn of headBtn._listeners.get('click') || []) {
+      fn({ preventDefault() {}, stopPropagation() {} });
+    }
+    api.updateState({});
+    assert.equal(dock.getAttribute('data-collapsed'), 'true');
+
+    // 关闭 showActiveDock 后聚焦区自动彻底卸载
+    api.updateState({ settings: { showActiveDock: false } });
+    assert.equal(doc.querySelector('[data-testid="agy-sp-active-dock"]'), null);
+  } finally {
+    api.destroy();
+  }
+});

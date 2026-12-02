@@ -151,6 +151,38 @@ function buildDemoSessions(realSessions, { pure = false } = {}) {
   const now = Date.now();
   const demoRunning = [
     {
+      id: 'demo-waiting-schema',
+      title: 'Database Migration Lock Confirmation',
+      projectId: 'api-gateway',
+      status: 'waiting',
+      activityKind: 'waiting',
+      runStateSource: 'transcript',
+      turnCount: 2,
+      currentTurnNumber: 2,
+      currentTurnToolCalls: 5,
+      currentStage: '等待用户输入回答',
+      model: 'Gemini 4 Neon (XHigh)',
+      promptTitle: 'Confirm zero-downtime column migration strategy before running ALTER TABLE',
+      activeTurnStartedAtMs: demoStartedB,
+      pausedElapsedMs: 148_000,
+      lastTurnStartedAtMs: demoStartedB,
+      lastTurnCompletedAtMs: null,
+      lastTurnDurationMs: null,
+      totalTaskDurationMs: 148_000,
+      updatedAtMs: now - 15_000,
+      telemetry: {
+        totalTokens: 734000,
+        inputTokens: 69000,
+        cacheReadTokens: 651000,
+        outputTokens: 14000,
+        cacheHitPercent: 90.4,
+        avgTps: 132.8,
+        avgTtftMs: 1050,
+        costUsd: 0.4512,
+        requestCount: 10
+      }
+    },
+    {
       id: 'demo-running-gateway',
       title: 'API Gateway Retry Backoff & Rate Limit Fix',
       projectId: 'api-gateway',
@@ -292,11 +324,23 @@ function renderWorkbenchHtml() {
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 10px;
+      height: 32px;
+      padding: 0 8px;
       border-radius: 8px;
       font-size: 13px;
       font-weight: 500;
       color: var(--foreground);
+    }
+
+    .sb-top-item svg {
+      color: var(--muted-foreground);
+      flex: none;
+    }
+
+    .sb-top-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
     }
 
     .sb-section-label {
@@ -541,14 +585,30 @@ function renderWorkbenchHtml() {
 </head>
 <body>
   <aside class="mock-sidebar" data-testid="sidebar">
-    <div class="sb-top-item">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-        <line x1="4" y1="7" x2="20" y2="7"></line>
-        <circle cx="9" cy="7" r="2"></circle>
-        <line x1="4" y1="17" x2="20" y2="17"></line>
-        <circle cx="15" cy="17" r="2"></circle>
-      </svg>
-      <span>Powertools</span>
+    <div class="sb-top-nav">
+      <div class="sb-top-item">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="9"></circle>
+          <polyline points="12 7 12 12 15 14"></polyline>
+        </svg>
+        <span>自动化</span>
+      </div>
+      <a class="sb-top-item" href="/customizations" style="text-decoration:none;" onclick="event.preventDefault()">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="4" y="4" width="16" height="16" rx="3"></rect>
+          <path d="M9 12h6"></path>
+        </svg>
+        <span>自定义</span>
+      </a>
+      <a class="sb-top-item" href="/powertools" style="text-decoration:none;" onclick="event.preventDefault()">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <line x1="4" y1="7" x2="20" y2="7"></line>
+          <circle cx="9" cy="7" r="2"></circle>
+          <line x1="4" y1="17" x2="20" y2="17"></line>
+          <circle cx="15" cy="17" r="2"></circle>
+        </svg>
+        <span>Powertools</span>
+      </a>
     </div>
     <div class="sb-section-label"><span>项目</span></div>
     <div class="sb-scroll" id="mock-sidebar-list"></div>
