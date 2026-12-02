@@ -433,3 +433,52 @@ test('createSessionTracker ignores IsDaemon=true dev servers when determining ac
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('createSessionTracker clears one-shot schedule timer when SYSTEM_MESSAGE arrives with sender=taskId', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sp-timer-'));
+  try {
+    const t0 = Date.parse('2026-12-02T02:15:00Z');
+    const t1 = Date.parse('2026-12-02T02:15:09Z');
+    const t2 = Date.parse('2026-12-02T02:15:47Z');
+    const t3 = Date.parse('2026-12-02T02:16:10Z');
+
+    writeTranscript(dir, 'conv-timer', [
+      {
+        step_index: 240,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(t0).toISOString(),
+        content: '<USER_REQUEST>\n检查发布流水线状态\n</USER_REQUEST>'
+      },
+      {
+        step_index: 241,
+        type: 'GENERIC',
+        status: 'RUNNING',
+        created_at: new Date(t1).toISOString(),
+        content: 'Created At: 2026-12-02T10:15:09+08:00\nTool is running as a background task with task id: conv-timer/task-241\nTask Description: Timer: 35s'
+      },
+      {
+        step_index: 243,
+        type: 'SYSTEM_MESSAGE',
+        status: 'DONE',
+        created_at: new Date(t2).toISOString(),
+        content: '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-02T02:15:47Z sender=conv-timer/task-241 priority=MESSAGE_PRIORITY_HIGH content=检查 CI 状态\n</SYSTEM_MESSAGE>'
+      },
+      {
+        step_index: 244,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(t3).toISOString(),
+        content: 'CI 已全部通过。',
+        tool_calls: []
+      }
+    ], new Date(t3));
+
+    const tracker = createSessionTracker({ appDataDir: dir, env: {} });
+    const snap = await tracker.snapshot({ nowMs: t3 + 120_000, useApi: false });
+    assert.equal(snap.sessions[0].status, 'idle');
+    assert.equal(snap.sessions[0].activeBgTaskCount, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
