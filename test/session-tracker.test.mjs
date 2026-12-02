@@ -748,3 +748,100 @@ test('clears research subagents on sender receipt without COMPLETED keyword and 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('clears failed subagent reported via sender=system and keeps active background command on still-running heartbeat', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sp-sub-err-'));
+  try {
+    const t0 = Date.parse('2026-12-02T14:53:48Z');
+    const tErr = Date.parse('2026-12-02T14:56:29Z');
+    const tDone = Date.parse('2026-12-02T15:00:30Z');
+    const nowMs = Date.parse('2026-12-02T15:02:00Z');
+    const failedSubId = '5cdb8d93-2349-477e-b818-409b53bb96b4';
+
+    writeTranscript(dir, 'conv-sub-err', [
+      {
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(t0).toISOString(),
+        content: '<USER_REQUEST>\n视觉验收\n</USER_REQUEST>'
+      },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(t0 + 500).toISOString(),
+        content: '派发浏览器子代理。',
+        tool_calls: [{ name: 'invoke_subagent', args: { TypeName: 'browser', Role: 'Verifier' } }]
+      },
+      {
+        step_index: 2,
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: new Date(t0 + 1000).toISOString(),
+        content: `Created the following subagent:\n{\n  "conversationId": "${failedSubId}"\n}`
+      },
+      {
+        step_index: 3,
+        type: 'SYSTEM_MESSAGE',
+        status: 'DONE',
+        created_at: new Date(tErr).toISOString(),
+        content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-02T06:56:29Z sender=system priority=MESSAGE_PRIORITY_HIGH content=The subagent Active Dock Verifier (browser) with id "${failedSubId}" encountered an error and has either stopped or failed to start execution: NOT_FOUND (code 404)\n</SYSTEM_MESSAGE>`
+      },
+      {
+        step_index: 4,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(tDone).toISOString(),
+        content: '子代理 404 已处理完成。',
+        tool_calls: []
+      }
+    ], new Date(tDone));
+
+    // 后台长命令收到 "Background command is still running after 150s" 进度提醒时仍应保持 running
+    writeTranscript(dir, 'conv-bg-heartbeat', [
+      {
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(t0).toISOString(),
+        content: '<USER_REQUEST>\n运行全平台 CI\n</USER_REQUEST>'
+      },
+      {
+        step_index: 1,
+        type: 'GENERIC',
+        status: 'RUNNING',
+        created_at: new Date(t0 + 1000).toISOString(),
+        content: 'Tool is running as a background task with task id: conv-bg-heartbeat/task-1'
+      },
+      {
+        step_index: 2,
+        type: 'SYSTEM_MESSAGE',
+        status: 'DONE',
+        created_at: new Date(tDone).toISOString(),
+        content: '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-02T07:00:30Z sender=conv-bg-heartbeat/task-1 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 150s: gh run watch\n</SYSTEM_MESSAGE>'
+      },
+      {
+        step_index: 3,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(tDone + 1000).toISOString(),
+        content: '继续等待 CI 完成。',
+        tool_calls: []
+      }
+    ], new Date(tDone + 1000));
+
+    const tracker = createSessionTracker({ appDataDir: dir, env: {} });
+    const snap = await tracker.snapshot({ nowMs, useApi: false });
+
+    const errConv = snap.sessions.find(s => s.id === 'conv-sub-err');
+    assert.equal(errConv.status, 'idle');
+    assert.equal(errConv.activeSubagentCount, 0);
+
+    const bgConv = snap.sessions.find(s => s.id === 'conv-bg-heartbeat');
+    assert.equal(bgConv.status, 'running');
+    assert.equal(bgConv.activeBgTaskCount, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
