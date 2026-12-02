@@ -599,3 +599,191 @@ test('renders collapsible active dock ordered waiting -> running -> completed, r
     api.destroy();
   }
 });
+
+test('keeps active dock count stable across virtual list mount/unmount for waiting subagents and mutes native relative age', () => {
+  const { api, doc, row } = createFakeEnv();
+  const sidebar = doc.querySelector('aside');
+
+  const navWrap = doc.createElement('div');
+  const customLink = doc.createElement('a');
+  customLink.setAttribute('href', '/customizations');
+  navWrap.appendChild(customLink);
+  sidebar.insertBefore(navWrap, row);
+
+  // 模拟 Antigravity 对等待子代理会话仅在行尾渲染相对时间（3m）而不画四圆点
+  const ageSpan = doc.createElement('span');
+  ageSpan.textContent = '3m';
+  ageSpan._rect = { left: 205, top: 24, right: 232, bottom: 40, width: 27, height: 16 };
+  row.appendChild(ageSpan);
+
+  try {
+    const now = Date.now();
+    const sessions = [
+      {
+        id: 'conv-1',
+        title: 'Redraw Lines and Update UI',
+        status: 'running',
+        activityKind: 'subagent',
+        runStateSource: 'background',
+        activeSubagentCount: 2,
+        activeTurnStartedAtMs: now - 418_000,
+        updatedAtMs: now - 180_000
+      },
+      {
+        id: 'conv-other',
+        title: '另一个主会话',
+        status: 'running',
+        activityKind: 'main',
+        runStateSource: 'api',
+        activeTurnStartedAtMs: now - 30_000,
+        updatedAtMs: now - 1_000
+      }
+    ];
+
+    // 1. 行挂载在视口中（向上滚动可见）：子代理活跃态不被原生 3m 误判为 idle，计数稳为 2，且 3m 静默让位
+    api.updateState({
+      settings: { enabled: true, showInlineTimer: true, showActiveDock: true, language: 'zh-CN' },
+      sessions
+    });
+    const dock = doc.querySelector('[data-testid="agy-sp-active-dock"]');
+    assert.equal(dock.querySelectorAll('.agy-sp-dock-item').length, 2);
+    assert.equal(row.getAttribute('data-agy-sp-running'), 'true');
+    assert.equal(row.getAttribute('data-agy-sp-status'), 'running');
+    assert.equal(ageSpan.getAttribute('data-agy-sp-muted-age'), 'true');
+
+    // 2. 模拟虚拟列表向下滚动将 conv-1 卸载出 DOM：聚焦区计数保持 2，不出现 2 -> 1 跳变
+    row.remove();
+    api.updateState({ sessions });
+    assert.equal(dock.querySelectorAll('.agy-sp-dock-item').length, 2);
+
+    // 3. 再次向上滚动重新挂载进 DOM：计数依然恒定为 2
+    sidebar.appendChild(row);
+    api.updateState({ sessions });
+    assert.equal(dock.querySelectorAll('.agy-sp-dock-item').length, 2);
+    assert.equal(row.getAttribute('data-agy-sp-running'), 'true');
+  } finally {
+    api.destroy();
+  }
+});
+
+test('does not resurrect stale background task into active dock after virtual list unmounts an idle-observed row', () => {
+  const { api, doc, row } = createFakeEnv();
+  const sidebar = doc.querySelector('aside');
+
+  const navWrap = doc.createElement('div');
+  const customLink = doc.createElement('a');
+  customLink.setAttribute('href', '/customizations');
+  navWrap.appendChild(customLink);
+  sidebar.insertBefore(navWrap, row);
+
+  const ageSpan = doc.createElement('span');
+  ageSpan.textContent = '5m';
+  ageSpan._rect = { left: 205, top: 24, right: 232, bottom: 40, width: 27, height: 16 };
+  row.appendChild(ageSpan);
+
+  try {
+    const now = Date.now();
+    const staleBgSessions = [
+      {
+        id: 'conv-1',
+        title: '陈旧后台命令会话',
+        status: 'running',
+        activityKind: 'background',
+        runStateSource: 'background',
+        activeTurnStartedAtMs: now - 600_000,
+        updatedAtMs: now - 300_000
+      },
+      {
+        id: 'conv-live',
+        title: '真正运行中的会话',
+        status: 'running',
+        activityKind: 'main',
+        runStateSource: 'api',
+        activeTurnStartedAtMs: now - 20_000,
+        updatedAtMs: now - 1_000
+      }
+    ];
+
+    // 1. DOM 中明确观测到 5m 相对时间，权威裁决 conv-1 为 idle（聚焦区仅 1 条）
+    api.updateState({
+      settings: { enabled: true, showInlineTimer: true, showActiveDock: true, highlightCompleted: false, language: 'zh-CN' },
+      sessions: staleBgSessions
+    });
+    const dock = doc.querySelector('[data-testid="agy-sp-active-dock"]');
+    assert.equal(dock.querySelectorAll('.agy-sp-dock-item').length, 1);
+
+    // 2. 模拟虚拟列表卸载 conv-1：凭借 domIdleObservedAt 记忆，绝不把陈旧后台状态重新捞回跳成 2
+    row.remove();
+    api.updateState({ sessions: staleBgSessions });
+    assert.equal(dock.querySelectorAll('.agy-sp-dock-item').length, 1);
+
+    // 3. 若 conv-1 之后真正开启新一轮（updatedAtMs 推进或官方 API 标为 running），应正常重新计入
+    api.updateState({
+      sessions: [
+        { ...staleBgSessions[0], runStateSource: 'api', activityKind: 'main', updatedAtMs: now },
+        staleBgSessions[1]
+      ]
+    });
+    assert.equal(dock.querySelectorAll('.agy-sp-dock-item').length, 2);
+  } finally {
+    api.destroy();
+  }
+});
+
+test('omits opaque UUID projectId from hover card eyebrow while preserving readable project names with overflow guards', async () => {
+  const { api, doc, link } = createFakeEnv();
+
+  try {
+    const now = Date.now();
+    // 1. 当 projectId 为 36 位 UUID 时，绝不拼入浮卡眉标，防止撑爆卡片右边界
+    api.updateState({
+      settings: { enabled: true, showHoverDuration: true, showInlineTimer: true, language: 'zh-CN' },
+      sessions: [{
+        id: 'conv-1',
+        title: '项目清理与代码合并检查',
+        projectId: '16b0c165-1aa3-4bb5-9d47-1738ee843b3b',
+        status: 'running',
+        activityKind: 'main',
+        runStateSource: 'api',
+        activeTurnStartedAtMs: now - 65_000,
+        model: 'Gemini 4 Neon (XHigh)',
+        turnCount: 31
+      }]
+    });
+
+    doc.dispatch('pointerover', { target: link });
+    await new Promise(r => setTimeout(r, 170));
+
+    const spCard = doc.querySelector('.agy-sp-hover-card');
+    const badgeTextEl = spCard?.querySelector('.agy-sp-hc-badge-text');
+    const modelEl = spCard?.querySelector('.agy-sp-hc-model');
+    assert.equal(spCard?.getAttribute('data-open'), 'true');
+    assert.equal(badgeTextEl?.textContent, '执行中');
+    assert.ok(!badgeTextEl.textContent.includes('16b0c165'));
+    assert.equal(modelEl?.textContent, 'Gemini 4 Neon');
+
+    // 2. 当提供可读项目名（非 UUID）时正常展示，且样式包含严格防溢出截断规则
+    api.updateState({
+      sessions: [{
+        id: 'conv-1',
+        title: '项目清理与代码合并检查',
+        projectId: 'Deneb',
+        status: 'running',
+        activityKind: 'main',
+        runStateSource: 'api',
+        activeTurnStartedAtMs: now - 65_000,
+        model: 'Gemini 4 Neon (XHigh)',
+        turnCount: 31
+      }]
+    });
+    const updatedBadgeText = doc.querySelector('.agy-sp-hc-badge-text');
+    assert.equal(updatedBadgeText?.textContent, '执行中 · Deneb');
+
+    const styleCss = doc.getElementById('agy-session-spotlight-style')?.textContent || '';
+    assert.ok(styleCss.includes('.agy-sp-hc-badge-text'), 'hover card badge text truncation class should exist');
+    assert.ok(styleCss.includes('text-overflow: ellipsis'), 'ellipsis guard should exist');
+    assert.ok(/\.agy-sp-hover-card\s*\{[^}]*overflow:\s*hidden/s.test(styleCss), 'hover card should clip overflow');
+  } finally {
+    api.destroy();
+  }
+});
