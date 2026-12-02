@@ -1,0 +1,108 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Verify & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify manifests, tag sync & syntax
+        run: node scripts/verify-release.mjs --tag "${{ steps.meta.outputs.tag }}"
+
+      - name: Run full test suite
+        run: npm test
+
+      - name: Build release archives
+        run: npm run package
+
+      - name: Verify packaged archive install smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          TAR_PATH="dist/agy-session-spotlight-${TAG}.tar.gz"
+          ZIP_PATH="dist/agy-session-spotlight-${TAG}.zip"
+          test -f "$TAR_PATH"
+          test -f "$ZIP_PATH"
+          test -f "dist/SHA256SUMS.txt"
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          tar -xzf "$TAR_PATH" -C "$TMP_DIR"
+          EXTRACTED="$TMP_DIR/agy-session-spotlight-${TAG}"
+          HOME="$TMP_DIR/home" "$EXTRACTED/install.sh"
+          INSTALLED="$TMP_DIR/home/.gemini/config/plugins/agy-session-spotlight"
+          test -f "$INSTALLED/plugin.json"
+          test -f "$INSTALLED/lib/telemetry.mjs"
+          node --input-type=module -e "
+            import { createSessionTracker } from '${INSTALLED}/lib/session-tracker.mjs';
+            if (typeof createSessionTracker !== 'function') throw new Error('bad archive install');
+          "
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          ARCHIVE_DIR="dist"
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
+
+          {
+            printf '## Session Spotlight %s\n\n' "$TAG"
+            printf 'Native-matched running session highlights and hover telemetry cards (token usage, cache hit rate, estimated cost, average throughput, and task duration) for Antigravity 2.0.\n\n'
+            printf '### Install\n'
+            printf -- '- **macOS / Linux**: Download `agy-session-spotlight-%s.tar.gz`, extract it, and run `./install.sh`\n' "$TAG"
+            printf -- '- **Windows (PowerShell)**: Download `agy-session-spotlight-%s.zip`, extract it, and run `powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1`\n\n' "$TAG"
+            printf '### Verification\n'
+            printf 'Verify download integrity against `SHA256SUMS.txt`.\n'
+          } > "$NOTES_FILE"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "${ARCHIVE_DIR}/agy-session-spotlight-${TAG}.tar.gz" \
+              "${ARCHIVE_DIR}/agy-session-spotlight-${TAG}.zip" \
+              "${ARCHIVE_DIR}/SHA256SUMS.txt" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              "${ARCHIVE_DIR}/agy-session-spotlight-${TAG}.tar.gz" \
+              "${ARCHIVE_DIR}/agy-session-spotlight-${TAG}.zip" \
+              "${ARCHIVE_DIR}/SHA256SUMS.txt" \
+              --title "Session Spotlight ${TAG}" \
+              --notes-file "$NOTES_FILE" \
+              --generate-notes
+          fi

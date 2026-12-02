@@ -1,0 +1,21 @@
+{
+  "name": "agy-session-spotlight",
+  "displayName": "Session Spotlight",
+  "version": "0.1.0",
+  "description": "Highlight running Antigravity sessions with native-matched UI styling and inspect token usage, cache hit rate, cost, throughput, and task duration on hover.",
+  "author": {
+    "name": "kittors",
+    "url": "https://github.com/kittors"
+  },
+  "homepage": "https://github.com/kittors/agy-session-spotlight",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kittors/agy-session-spotlight"
+  },
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Show all currently running conversations and how long each has been executing",
+    "Inspect token usage, cache hit rate, cost, and speed of my recent conversations",
+    "Configure Session Spotlight highlight style and hover telemetry card"
+  ]
+}

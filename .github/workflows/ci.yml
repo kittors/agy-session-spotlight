@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }} · Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [22, 24]
+        include:
+          - os: ubuntu-latest
+            node: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Run manifest & syntax verification
+        run: npm run check
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Isolated install smoke test (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_HOME="$(mktemp -d)"
+          trap 'rm -rf "$TMP_HOME"' EXIT
+          HOME="$TMP_HOME" ./install.sh
+          INSTALLED="$TMP_HOME/.gemini/config/plugins/agy-session-spotlight"
+          test -f "$INSTALLED/plugin.json"
+          test -f "$INSTALLED/sidecars/spotlight/sidecar.json"
+          test -f "$INSTALLED/lib/telemetry.mjs"
+          if find "$INSTALLED" -name '.DS_Store' | grep -q .; then
+            echo "Unexpected .DS_Store in installed directory" >&2
+            exit 1
+          fi
+          node --input-type=module -e "
+            import { createSessionTracker } from '${INSTALLED}/lib/session-tracker.mjs';
+            import { createTelemetryReader } from '${INSTALLED}/lib/telemetry.mjs';
+            import { startSidecarServer } from '${INSTALLED}/lib/panel-ui.mjs';
+            if (typeof createSessionTracker !== 'function' || typeof createTelemetryReader !== 'function' || typeof startSidecarServer !== 'function') {
+              throw new Error('Installed module export verification failed');
+            }
+          "
+          HOME="$TMP_HOME" ./uninstall.sh
+          test ! -d "$INSTALLED"
+
+      - name: Isolated install smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $TmpHome = Join-Path $env:RUNNER_TEMP ("agy-sp-home-" + [guid]::NewGuid().ToString("N"))
+          New-Item -ItemType Directory -Path $TmpHome -Force | Out-Null
+          try {
+            $env:USERPROFILE = $TmpHome
+            & .\install.ps1
+            $Installed = Join-Path $TmpHome ".gemini\config\plugins\agy-session-spotlight"
+            if (-not (Test-Path (Join-Path $Installed "plugin.json"))) { throw "Missing plugin.json" }
+            if (-not (Test-Path (Join-Path $Installed "lib\telemetry.mjs"))) { throw "Missing telemetry.mjs" }
+            $InstalledUri = ([System.Uri](Join-Path $Installed "lib\session-tracker.mjs")).AbsoluteUri
+            node --input-type=module -e "import { createSessionTracker } from '$InstalledUri'; if (typeof createSessionTracker !== 'function') throw new Error('bad export');"
+            & .\uninstall.ps1
+            if (Test-Path $Installed) { throw "Uninstall failed to remove plugin directory" }
+          } finally {
+            Remove-Item -Path $TmpHome -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Package dry-run check
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        run: |
+          npm run package
+          test -f dist/SHA256SUMS.txt
+          ls -la dist/

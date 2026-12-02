@@ -1,0 +1,531 @@
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { renderPanelHtml } from '../lib/panel-ui.mjs';
+import { createSessionTracker } from '../lib/session-tracker.mjs';
+import { createSettingsStore } from '../lib/settings.mjs';
+
+const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ENHANCER_JS = readFileSync(join(ROOT_DIR, 'lib', 'native-sidebar-enhancer.js'), 'utf8');
+const PORT = Number(process.env.PORT || 4177);
+
+const settingsStore = createSettingsStore();
+const tracker = createSessionTracker();
+
+const demoStartedA = Date.now() - 154 * 1000; // 2分34秒前开始
+const demoStartedB = Date.now() - 48 * 1000;  // 48秒前开始
+
+function buildDemoSessions(realSessions) {
+  const now = Date.now();
+  const demoRunning = [
+    {
+      id: 'demo-running-gateway',
+      title: 'API Gateway Retry Backoff & Rate Limit Fix',
+      projectId: 'api-gateway',
+      status: 'running',
+      activityKind: 'main',
+      runStateSource: 'api',
+      turnCount: 3,
+      currentTurnNumber: 3,
+      currentTurnToolCalls: 7,
+      currentStage: '运行终端命令',
+      model: 'Gemini 4 Neon (XHigh)',
+      promptTitle: 'Audit upstream retry logs and fix exponential backoff jitter',
+      activeTurnStartedAtMs: demoStartedA,
+      lastTurnStartedAtMs: demoStartedA,
+      lastTurnCompletedAtMs: null,
+      lastTurnDurationMs: null,
+      totalTaskDurationMs: 285000,
+      updatedAtMs: now - 2000,
+      telemetry: {
+        totalTokens: 1428000,
+        inputTokens: 118500,
+        cacheReadTokens: 1286000,
+        outputTokens: 23500,
+        cacheHitPercent: 91.6,
+        avgTps: 121.4,
+        avgTtftMs: 1380,
+        costUsd: 0.9009,
+        requestCount: 16
+      }
+    },
+    {
+      id: 'demo-running-dashboard',
+      title: 'Chart Rendering Performance & Zoom Polish',
+      projectId: 'web-dashboard',
+      status: 'running',
+      activityKind: 'background',
+      activeBgTaskCount: 1,
+      runStateSource: 'background',
+      turnCount: 2,
+      currentTurnNumber: 2,
+      currentTurnToolCalls: 4,
+      currentStage: '等待后台任务完成 (1)',
+      model: 'Gemini 4 Neon (XHigh)',
+      promptTitle: 'Optimize large dataset bar chart frame rate and verify zoom interaction',
+      activeTurnStartedAtMs: demoStartedB,
+      lastTurnStartedAtMs: demoStartedB,
+      lastTurnCompletedAtMs: null,
+      lastTurnDurationMs: null,
+      totalTaskDurationMs: 92000,
+      updatedAtMs: now - 1000,
+      telemetry: {
+        totalTokens: 486200,
+        inputTokens: 54200,
+        cacheReadTokens: 421000,
+        outputTokens: 11000,
+        cacheHitPercent: 88.6,
+        avgTps: 115.5,
+        avgTtftMs: 1120,
+        costUsd: 0.3908,
+        requestCount: 8
+      }
+    }
+  ];
+
+  const mappedReal = realSessions.slice(0, 12).map((s, idx) => ({
+    ...s,
+    projectId: s.projectId || (idx < 3 ? 'api-gateway' : 'web-dashboard')
+  }));
+
+  return [...demoRunning, ...mappedReal];
+}
+
+function renderWorkbenchHtml() {
+  return `<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Session Spotlight — Antigravity UI 预览沙盒</title>
+  <style>
+    :root {
+      --background: #ffffff;
+      --sidebar: #f7f7f8;
+      --sidebar-muted: #eceef1;
+      --secondary: #f2f3f5;
+      --card: #ffffff;
+      --popover: #ffffff;
+      --popover-foreground: #1f2328;
+      --foreground: #1f2328;
+      --muted-foreground: #7a818c;
+      --border: rgba(15, 23, 42, 0.09);
+      --primary: #2563eb;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    }
+
+    html.dark, html[data-theme="dark"] {
+      --background: #141518;
+      --sidebar: #18191d;
+      --sidebar-muted: #24262d;
+      --secondary: #22242b;
+      --card: #1d1f24;
+      --popover: #202228;
+      --popover-foreground: #eceef2;
+      --foreground: #eceef2;
+      --muted-foreground: #969da8;
+      --border: rgba(255, 255, 255, 0.09);
+      --primary: #60a5fa;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--background);
+      color: var(--foreground);
+      font: 13px/1.45 var(--font-sans);
+      display: grid;
+      grid-template-columns: 276px 1fr 330px;
+    }
+
+    /* 左侧：高仿 Antigravity 2.0 原生侧边栏 */
+    .mock-sidebar {
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+      padding: 10px 8px;
+      gap: 6px;
+    }
+
+    .sb-top-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--foreground);
+    }
+
+    .sb-section-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px 4px;
+      font-size: 11.5px;
+      color: var(--muted-foreground);
+    }
+
+    .sb-scroll {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding-right: 2px;
+    }
+
+    .sb-project {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 10px 4px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--muted-foreground);
+    }
+
+    .agy-sidebar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 10px 6px 22px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    .agy-sidebar-row:hover {
+      background: var(--sidebar-muted);
+    }
+
+    .agy-sidebar-row a[href^="/c/"] {
+      flex: 1;
+      min-width: 0;
+      text-decoration: none;
+      color: var(--foreground);
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sb-age {
+      font-size: 11.5px;
+      color: var(--muted-foreground);
+      font-variant-numeric: tabular-nums;
+      flex: none;
+    }
+
+    .sb-native-dots {
+      display: grid;
+      grid-template-columns: repeat(2, 3.5px);
+      gap: 2px;
+      width: 9px;
+      height: 9px;
+      color: var(--muted-foreground);
+      flex: none;
+    }
+
+    .sb-native-dots span {
+      width: 3.5px;
+      height: 3.5px;
+      border-radius: 999px;
+      background: currentColor;
+      opacity: 0.55;
+    }
+
+    .sb-native-dots span:nth-child(1),
+    .sb-native-dots span:nth-child(3) {
+      opacity: 0.95;
+    }
+
+    /* 中央画布区 */
+    .canvas {
+      padding: 28px 32px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .hero-card {
+      max-width: 640px;
+      padding: 20px 22px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }
+
+    .hero-card h1 {
+      margin: 0 0 6px;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .hero-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted-foreground);
+      line-height: 1.55;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .btn {
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--secondary);
+      color: var(--foreground);
+      font: 500 12px/1.3 var(--font-sans);
+      cursor: pointer;
+    }
+
+    .btn[data-active="true"] {
+      background: var(--primary);
+      border-color: transparent;
+      color: #ffffff;
+    }
+
+    .hint-list {
+      margin: 14px 0 0;
+      padding-left: 18px;
+      font-size: 12.5px;
+      color: var(--muted-foreground);
+      line-height: 1.7;
+    }
+
+    .aux-frame {
+      width: 100%;
+      height: 100vh;
+      border: 0;
+      border-left: 1px solid var(--border);
+      background: var(--background);
+    }
+  </style>
+</head>
+<body>
+  <aside class="mock-sidebar" data-testid="sidebar">
+    <div class="sb-top-item">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+        <line x1="4" y1="7" x2="20" y2="7"></line>
+        <circle cx="9" cy="7" r="2"></circle>
+        <line x1="4" y1="17" x2="20" y2="17"></line>
+        <circle cx="15" cy="17" r="2"></circle>
+      </svg>
+      <span>Powertools</span>
+    </div>
+    <div class="sb-section-label"><span>项目</span></div>
+    <div class="sb-scroll" id="mock-sidebar-list"></div>
+  </aside>
+
+  <main class="canvas">
+    <div class="hero-card">
+      <h1>Session Spotlight — 原生 UI 一致性预览</h1>
+      <p>
+        左侧为模拟的 Antigravity 原生侧边栏（直接挂载真实的 <code>lib/native-sidebar-enhancer.js</code>），右侧为官方 Sidecar 辅助面板。
+        将鼠标悬停到左侧任意会话行，即可看到实时跳动的任务执行时长浮卡。
+      </p>
+      <div class="controls">
+        <button class="btn" id="btn-theme">切换深色 / 浅色</button>
+        <button class="btn" id="btn-demo" data-active="true">模拟运行中会话：开</button>
+        <button class="btn" data-style-btn="accent-bar" data-active="true">脉冲条</button>
+        <button class="btn" data-style-btn="aurora">柔光边</button>
+        <button class="btn" data-style-btn="minimal-pill">极简框</button>
+      </div>
+      <ul class="hint-list">
+        <li>悬停正在执行的会话（如 <strong>API Gateway Retry Backoff &amp; Rate Limit Fix</strong>），查看 Token 用量、缓存命中率、估算费用、平均速度与实时执行时长。</li>
+        <li>悬停已完成的历史会话，查看「上次任务耗时」与累计耗时。</li>
+        <li>在右侧 Sidecar 面板点右上角设置图标，所有外观选项与左侧原生侧栏实时同步。</li>
+      </ul>
+    </div>
+  </main>
+
+  <iframe class="aux-frame" id="aux-frame" src="/panel?theme=light"></iframe>
+
+  <script src="/enhancer.js"></script>
+  <script>
+    (() => {
+      const listEl = document.getElementById('mock-sidebar-list');
+      const auxFrame = document.getElementById('aux-frame');
+      let demoMode = true;
+      let darkMode = false;
+
+      function formatAge(ts, now) {
+        if (!ts) return '';
+        const sec = Math.max(0, Math.floor((now - ts) / 1000));
+        if (sec < 60) return sec + 's';
+        const m = Math.floor(sec / 60);
+        if (m < 60) return m + 'm';
+        const h = Math.floor(m / 60);
+        if (h < 24) return h + 'h';
+        return Math.floor(h / 24) + 'd';
+      }
+
+      function renderMockSidebar(sessions) {
+        const now = Date.now();
+        const groups = new Map();
+        for (const s of sessions) {
+          const proj = s.projectId || '默认工作区';
+          if (!groups.has(proj)) groups.set(proj, []);
+          groups.get(proj).push(s);
+        }
+
+        listEl.textContent = '';
+        for (const [proj, items] of groups.entries()) {
+          const head = document.createElement('div');
+          head.className = 'sb-project';
+          head.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+          const span = document.createElement('span');
+          span.textContent = proj;
+          head.appendChild(span);
+          listEl.appendChild(head);
+
+          for (const item of items) {
+            const row = document.createElement('div');
+            row.className = 'agy-sidebar-row';
+            row.dataset.conversationId = item.id;
+            const link = document.createElement('a');
+            link.href = '/c/' + item.id;
+            link.textContent = item.title || item.id;
+            link.addEventListener('click', e => e.preventDefault());
+            row.appendChild(link);
+
+            if (item.status === 'running') {
+              const dots = document.createElement('span');
+              dots.className = 'sb-native-dots';
+              dots.innerHTML = '<span></span><span></span><span></span><span></span>';
+              row.appendChild(dots);
+            } else {
+              const age = document.createElement('span');
+              age.className = 'sb-age';
+              age.textContent = formatAge(item.updatedAtMs, now);
+              row.appendChild(age);
+            }
+            listEl.appendChild(row);
+          }
+        }
+      }
+
+      async function refresh() {
+        const res = await fetch('/api/state?demo=' + (demoMode ? '1' : '0'));
+        const data = await res.json();
+        renderMockSidebar(data.sessions || []);
+        window.__AGY_SESSION_SPOTLIGHT__?.updateState?.({
+          settings: data.settings,
+          sessions: data.sessions
+        });
+        for (const btn of document.querySelectorAll('[data-style-btn]')) {
+          btn.dataset.active = String(btn.dataset.styleBtn === data.settings?.highlightStyle);
+        }
+      }
+
+      auxFrame.addEventListener('load', () => {
+        auxFrame.contentWindow?.postMessage({ type: 'spotlight-set-theme', theme: darkMode ? 'dark' : 'light' }, '*');
+      });
+
+      document.getElementById('btn-theme').addEventListener('click', () => {
+        darkMode = !darkMode;
+        document.documentElement.dataset.theme = darkMode ? 'dark' : 'light';
+        document.documentElement.classList.toggle('dark', darkMode);
+        auxFrame.contentWindow?.postMessage({ type: 'spotlight-set-theme', theme: darkMode ? 'dark' : 'light' }, '*');
+      });
+
+      document.getElementById('btn-demo').addEventListener('click', e => {
+        demoMode = !demoMode;
+        e.currentTarget.dataset.active = String(demoMode);
+        e.currentTarget.textContent = '模拟运行中会话：' + (demoMode ? '开' : '关');
+        void refresh();
+        auxFrame.contentWindow?.postMessage({ type: 'spotlight-sync-now' }, '*');
+      });
+
+      for (const btn of document.querySelectorAll('[data-style-btn]')) {
+        btn.addEventListener('click', async () => {
+          await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ highlightStyle: btn.dataset.styleBtn })
+          });
+          await refresh();
+          auxFrame.contentWindow?.postMessage({ type: 'spotlight-sync-now' }, '*');
+        });
+      }
+
+      void refresh();
+      setInterval(refresh, 2500);
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
+
+  if (req.method === 'GET' && url.pathname === '/') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(renderWorkbenchHtml());
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/panel') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(renderPanelHtml({ version: '0.1.0-preview', standalone: true }));
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/enhancer.js') {
+    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+    res.end(ENHANCER_JS);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/state') {
+    const settings = settingsStore.get();
+    const snap = await tracker.snapshot({ lang: settings.language, useApi: false });
+    const useDemo = url.searchParams.get('demo') !== '0';
+    const sessions = useDemo ? buildDemoSessions(snap.sessions) : snap.sessions;
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({
+      version: '0.1.0-preview',
+      settings,
+      bridge: { connected: true, attachedCount: 1, reason: 'preview-sandbox' },
+      apiConnected: false,
+      runningCount: sessions.filter(s => s.status === 'running').length,
+      totalCount: sessions.length,
+      sessions
+    }));
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/settings') {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const patch = raw ? JSON.parse(raw) : {};
+    const settings = settingsStore.update(patch);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true, settings, bridge: { connected: true, attachedCount: 1 } }));
+    return;
+  }
+
+  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Not found');
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Session Spotlight preview ready at http://127.0.0.1:${PORT}`);
+});

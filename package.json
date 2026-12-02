@@ -1,0 +1,34 @@
+{
+  "name": "agy-session-spotlight",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Antigravity plugin to spotlight running conversations with native-matched UI styling and inspect token usage, cache hit rate, cost, throughput, and duration on hover.",
+  "author": "kittors <https://github.com/kittors>",
+  "homepage": "https://github.com/kittors/agy-session-spotlight#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kittors/agy-session-spotlight.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kittors/agy-session-spotlight/issues"
+  },
+  "keywords": [
+    "antigravity",
+    "antigravity-plugin",
+    "sidecar",
+    "telemetry",
+    "sidebar",
+    "developer-tools"
+  ],
+  "scripts": {
+    "check": "node scripts/verify-release.mjs",
+    "test": "node --test test/*.test.mjs",
+    "preview": "node scripts/dev-preview.mjs",
+    "package": "node scripts/package-release.mjs",
+    "start": "node sidecars/spotlight/main.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
