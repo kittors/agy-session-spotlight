@@ -19,23 +19,26 @@ A lightweight, zero-dependency Antigravity 2.0 plugin that makes **running conve
 
 ## Features
 
-- **Native-Matched Sidebar Highlighting**
-  - Uses Antigravity's native CSS custom properties (`--background`, `--sidebar`, `--popover`, `--border`, `--primary`, `--muted-foreground`) so light and dark themes stay seamlessly in sync.
+- **Native-Matched Sidebar Highlighting & Three-State Semantics**
+  - Uses Antigravity's native CSS custom properties (`--background`, `--sidebar`, `--popover`, `--border`, `--primary`, `--muted-foreground`) and resolves the true opaque sidebar base color so light/dark themes and hover action bars blend seamlessly without text bleed-through.
   - Three subtle, high-clarity highlight presets: **Accent Bar** (default), **Aurora**, and **Minimal Pill**.
-  - Clean tabular-numeral live timer pill (`05:13`, `1:50:58`) aligned neatly on the right side of active sidebar rows without shifting conversation titles.
+  - Clear three-color lifecycle: **Brand Blue** (running / background tasks with live `05:13` timer), **Amber** (waiting for input/confirmation with paused timer), and **Emerald Green** (just-finished conversations showing `✓ 02:14` until opened, automatically muting native relative age to prevent double timestamps).
+- **Collapsible Active Session Dock (One-Click Jump)**
+  - Mounts cleanly above the native Projects list with matching `32px` nav alignment, `15px` crisp SVG icon, smooth Grid expand/collapse motion, and minimal native rows (`6px` status dot + plain tabular timer + subtle `1px` tree guide).
+  - Aggregates all active and newly completed conversations across collapsed/scrolled projects (sorted **Waiting → Running → Completed**), jumps without full page reload on click, shows a quick-jump popover when hovered while collapsed, and hides automatically when idle.
 - **Hover Telemetry & Duration Card**
-  - Hover over any running or finished conversation to inspect a native-styled 2×2 telemetry card aligned with `agy-powertools` metrics:
+  - Hover over any running, waiting, or finished conversation to inspect a native-styled 2×2 telemetry card aligned with `agy-powertools` metrics:
     - **Total Tokens** (with new input / output breakdown)
     - **Cache Hit Rate** (with cached read tokens)
     - **Estimated Cost** (USD reference pricing; automatically reuses local `agy-powertools/pricing.json` if present)
     - **Average Throughput** (`tok/s` with average TTFT)
-  - Displays a compact inline duration line below the grid (`Elapsed …` ticking every second for active tasks; `Last turn …` and cumulative duration for completed conversations).
+  - Displays a compact inline duration line below the grid (`Elapsed …` ticking every second for active tasks; `Paused …` for waiting; `Last turn …` for completed conversations).
 - **Accurate Active-State Tracking**
   - Combines the official local `ConversationService` API with incremental byte-offset `transcript.jsonl` parsing (millisecond updates even on multi-megabyte session logs).
-  - Recognizes primary running turns (2×2 dot spinner), **waiting-for-background-task** sessions (`>_` terminal indicator / `1 task running`), and **waiting-for-input / confirmation** sessions (`ask_question` & approval prompts — automatically switches to amber highlight, pauses the timer while waiting, and deducts idle wait time upon resume), while excluding persistent `IsDaemon: true` dev servers.
+  - Recognizes primary running turns (2×2 dot spinner), **waiting-for-background-task** sessions (`>_` terminal indicator / `1 task running`), **subagents** (including automatic receipt cleanup and subagent transcript verification on errors/restarts), and **waiting-for-input / confirmation** sessions (`ask_question` & approval prompts — pauses the timer and deducts idle wait time upon resume), while excluding persistent `IsDaemon: true` dev servers and recurring crons.
 - **Plays Nicely with `agy-powertools`**
   - All injected DOM nodes are isolated with `data-agy-ext-root="agy-session-spotlight"`.
-  - When `agy-powertools`'s hover preview card is visible, Session Spotlight automatically docks below it in compact mode to prevent overlap.
+  - Synchronously suppresses competing overlapping tooltips and hover cards on native sidebar rows while leaving `agy-powertools`'s own groups and button tooltips intact; zero modifications to Antigravity app binaries (never triggers update-restart dialogs).
 - **Dual-Mode Architecture (+ Pure CSS Fallback)**
   1. **Official Sidecar Auxiliary Panel**: Always available in Antigravity's auxiliary pane with live session grouping, one-click conversation switching, and instant appearance controls.
   2. **Native Sidebar Sync (Optional)**: Automatically enhances the left native sidebar when the desktop client has `DevToolsActivePort` enabled; silently falls back to Sidecar-only mode otherwise without touching app shortcuts.
