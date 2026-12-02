@@ -327,6 +327,7 @@ function renderWorkbenchHtml() {
     }
 
     .agy-sidebar-row {
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -338,6 +339,91 @@ function renderWorkbenchHtml() {
 
     .agy-sidebar-row:hover {
       background: var(--sidebar-muted);
+    }
+
+    /* 模拟原生 Antigravity 悬停操作栏（引用 --sidebar-muted 实现自动同色融合） */
+    .agy-sidebar-row .agy-row-actions {
+      position: absolute;
+      right: 1px;
+      top: 1px;
+      bottom: 1px;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 0 4px 0 6px;
+      border-radius: 0 7px 7px 0;
+      background: var(--sidebar-muted);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 120ms ease;
+    }
+
+    .agy-sidebar-row .agy-row-actions::before {
+      content: "";
+      position: absolute;
+      right: 100%;
+      top: 0;
+      bottom: 0;
+      width: 24px;
+      background: linear-gradient(90deg, transparent 0%, var(--sidebar-muted) 100%);
+      pointer-events: none;
+    }
+
+    .agy-sidebar-row:hover .agy-row-actions,
+    .agy-sidebar-row:focus-within .agy-row-actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .agy-row-actions button {
+      width: 22px;
+      height: 22px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted-foreground);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .agy-row-actions button:hover {
+      background: rgba(127, 127, 127, 0.14);
+      color: var(--foreground);
+    }
+
+    /* 仅在 ?stress=1 时用于模拟 Powertools 150ms 延迟竞争卡片与原生 Tooltip 压制验收 */
+    .pt-run-hover-card {
+      position: fixed;
+      width: 296px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--popover);
+      color: var(--popover-foreground);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+      z-index: 9999;
+      pointer-events: none;
+      visibility: hidden;
+      opacity: 0;
+    }
+    .pt-run-hover-card[data-open="true"] {
+      visibility: visible;
+      opacity: 1;
+    }
+    .mock-native-tip {
+      position: fixed;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--popover);
+      color: var(--popover-foreground);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+      z-index: 9990;
+      font-size: 12px;
+      pointer-events: none;
     }
 
     .agy-sidebar-row a[href^="/c/"] {
@@ -555,14 +641,87 @@ function renderWorkbenchHtml() {
               age.textContent = formatAge(item.updatedAtMs, now);
               row.appendChild(age);
             }
+
+            const actions = document.createElement('div');
+            actions.className = 'agy-row-actions';
+            actions.innerHTML =
+              '<button type="button" data-testid="conversation-archive-button" title="归档" aria-label="Archive">' +
+              '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="4" rx="1"></rect><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg>' +
+              '</button>' +
+              '<button type="button" title="置顶" aria-label="Pin">' +
+              '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>' +
+              '</button>' +
+              '<button type="button" title="更多" aria-label="More">' +
+              '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg>' +
+              '</button>';
+            row.appendChild(actions);
+
             listEl.appendChild(row);
           }
         }
       }
 
-      const pureMode = new URLSearchParams(window.location.search).get('pure') === '1';
+      const params = new URLSearchParams(window.location.search);
+      const pureMode = params.get('pure') === '1';
+      const stressMode = params.get('stress') === '1';
       if (pureMode) {
         auxFrame.src = '/panel?theme=light&pure=1';
+      }
+
+      // 压力回归验证模式：模拟 Powertools 150ms 延迟浮卡 + 原生 aria-describedby Tooltip，验证 0 重影压制
+      if (stressMode) {
+        const ptCard = document.createElement('div');
+        ptCard.className = 'pt-run-hover-card';
+        ptCard.setAttribute('data-testid', 'agy-sidebar-hover-card');
+        ptCard.setAttribute('data-agy-powertools-root', 'sidebar-hover-card');
+        ptCard.textContent = 'Simulated Competing Powertools Card (296px)';
+        document.body.appendChild(ptCard);
+
+        let ptTimer = null;
+        let nativeTip = null;
+        document.addEventListener('pointerover', e => {
+          const row = e.target?.closest?.('.agy-sidebar-row');
+          if (!row) return;
+          if (e.target?.closest?.('button, [role="button"]')) {
+            if (ptTimer) clearTimeout(ptTimer);
+            ptCard.setAttribute('data-open', 'false');
+            row.removeAttribute('aria-describedby');
+            nativeTip?.remove();
+            nativeTip = null;
+            return;
+          }
+          if (ptTimer) clearTimeout(ptTimer);
+          const rect = row.getBoundingClientRect();
+          const sbRect = document.querySelector('.mock-sidebar')?.getBoundingClientRect() || rect;
+          ptTimer = setTimeout(() => {
+            ptCard.style.left = Math.round(sbRect.right + 10) + 'px';
+            ptCard.style.top = Math.round(rect.top - 6) + 'px';
+            ptCard.setAttribute('data-open', 'true');
+
+            if (!nativeTip) {
+              nativeTip = document.createElement('div');
+              nativeTip.id = 'mock-native-session-tip';
+              nativeTip.className = 'mock-native-tip';
+              nativeTip.setAttribute('role', 'tooltip');
+              document.body.appendChild(nativeTip);
+            }
+            nativeTip.textContent = (row.querySelector('a')?.textContent || '') + ' · Updated 1m ago';
+            nativeTip.style.left = Math.round(sbRect.right + 12) + 'px';
+            nativeTip.style.top = Math.round(rect.top - 10) + 'px';
+            row.setAttribute('aria-describedby', 'mock-native-session-tip');
+          }, 150);
+        }, true);
+
+        document.addEventListener('pointerout', e => {
+          const row = e.target?.closest?.('.agy-sidebar-row');
+          if (!row) return;
+          if (e.relatedTarget && row.contains(e.relatedTarget)) return;
+          if (ptTimer) clearTimeout(ptTimer);
+          ptCard.setAttribute('data-open', 'false');
+          row.removeAttribute('aria-describedby');
+          nativeTip?.remove();
+          nativeTip = null;
+        }, true);
       }
 
       async function refresh() {

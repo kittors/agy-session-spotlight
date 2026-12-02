@@ -1,0 +1,364 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const ENHANCER_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'native-sidebar-enhancer.js');
+const ENHANCER_SOURCE = readFileSync(ENHANCER_PATH, 'utf8');
+
+class FakeClassList {
+  constructor(el) {
+    this.el = el;
+  }
+  get _list() {
+    return String(this.el.className || '').split(/\s+/).filter(Boolean);
+  }
+  contains(cls) {
+    return this._list.includes(cls);
+  }
+  add(...names) {
+    const set = new Set(this._list);
+    for (const n of names) set.add(n);
+    this.el.className = [...set].join(' ');
+  }
+}
+
+class FakeStyle {
+  constructor() {
+    this._map = new Map();
+  }
+  setProperty(k, v) {
+    this._map.set(k, String(v));
+  }
+  getPropertyValue(k) {
+    return this._map.get(k) || '';
+  }
+  removeProperty(k) {
+    this._map.delete(k);
+  }
+}
+
+class FakeElement {
+  constructor(tagName, doc) {
+    this.tagName = String(tagName || 'div').toUpperCase();
+    this.ownerDocument = doc;
+    this.attrs = new Map();
+    this.children = [];
+    this.parentElement = null;
+    this.style = new FakeStyle();
+    this.classList = new FakeClassList(this);
+    this.dataset = {};
+    this._text = '';
+    this._rect = { left: 0, top: 20, right: 240, bottom: 52, width: 240, height: 32 };
+    this.offsetWidth = 274;
+    this.offsetHeight = 140;
+  }
+  get id() { return this.attrs.get('id') || ''; }
+  set id(v) { this.attrs.set('id', String(v)); }
+  get className() { return this.attrs.get('class') || ''; }
+  set className(v) { this.attrs.set('class', String(v)); }
+  get isConnected() {
+    let cur = this;
+    while (cur) {
+      if (cur === this.ownerDocument.documentElement) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  get textContent() {
+    if (this.children.length === 0) return this._text;
+    return this._text + this.children.map(c => c.textContent).join('');
+  }
+  set textContent(v) {
+    this.children = [];
+    this._text = String(v ?? '');
+  }
+  get lastElementChild() {
+    return this.children[this.children.length - 1] || null;
+  }
+  get nextElementSibling() {
+    if (!this.parentElement) return null;
+    const idx = this.parentElement.children.indexOf(this);
+    return idx >= 0 ? (this.parentElement.children[idx + 1] || null) : null;
+  }
+  setAttribute(k, v) {
+    this.attrs.set(k, String(v));
+  }
+  getAttribute(k) {
+    return this.attrs.has(k) ? this.attrs.get(k) : null;
+  }
+  hasAttribute(k) {
+    return this.attrs.has(k);
+  }
+  removeAttribute(k) {
+    this.attrs.delete(k);
+  }
+  appendChild(child) {
+    if (child.parentElement) child.remove();
+    child.parentElement = this;
+    this.children.push(child);
+    return child;
+  }
+  insertBefore(child, ref) {
+    if (child.parentElement) child.remove();
+    const idx = ref ? this.children.indexOf(ref) : -1;
+    child.parentElement = this;
+    if (idx === -1) this.children.push(child);
+    else this.children.splice(idx, 0, child);
+    return child;
+  }
+  remove() {
+    if (!this.parentElement) return;
+    const idx = this.parentElement.children.indexOf(this);
+    if (idx >= 0) this.parentElement.children.splice(idx, 1);
+    this.parentElement = null;
+  }
+  contains(node) {
+    let cur = node;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  getBoundingClientRect() {
+    return this._rect;
+  }
+  matches(selector) {
+    return selector.split(',').some(part => matchSimpleSelector(this, part.trim()));
+  }
+  closest(selector) {
+    let cur = this;
+    while (cur) {
+      if (cur.matches(selector)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+  querySelectorAll(selector) {
+    const out = [];
+    const walk = node => {
+      for (const child of node.children) {
+        if (child.matches(selector)) out.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return out;
+  }
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] || null;
+  }
+}
+
+function matchSimpleSelector(el, sel) {
+  if (!sel) return false;
+  if (sel === '*') return true;
+  // 拆分为单段组合选择器（忽略后代空格，测试仅使用单元素/复合属性选择器）
+  const tagMatch = sel.match(/^([a-zA-Z0-9_-]+)/);
+  if (tagMatch && el.tagName !== tagMatch[1].toUpperCase()) return false;
+  for (const m of sel.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+    if (!el.classList.contains(m[1])) return false;
+  }
+  for (const m of sel.matchAll(/\[([^\]=~*^$|]+)(?:([*^$]?=)"([^"]*)")?\]/g)) {
+    const [, attr, op, val] = m;
+    const actual = el.getAttribute(attr);
+    if (actual === null) return false;
+    if (op === '=' && actual !== val) return false;
+    if (op === '^=' && !actual.startsWith(val)) return false;
+  }
+  return true;
+}
+
+function createFakeEnv({ sidebarBg = 'rgb(247 247 248 / 1)' } = {}) {
+  const listeners = new Map();
+  const doc = {
+    documentElement: null,
+    head: null,
+    body: null,
+    createElement(tag) {
+      return new FakeElement(tag, doc);
+    },
+    getElementById(id) {
+      return doc.documentElement.querySelectorAll('*').find(el => el.id === id) || null;
+    },
+    querySelectorAll(sel) {
+      return doc.documentElement.querySelectorAll(sel);
+    },
+    querySelector(sel) {
+      return doc.documentElement.querySelector(sel);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatch(type, event) {
+      for (const fn of listeners.get(type) || []) fn(event);
+    }
+  };
+  doc.documentElement = new FakeElement('html', doc);
+  doc.head = new FakeElement('head', doc);
+  doc.body = new FakeElement('body', doc);
+  doc.documentElement.appendChild(doc.head);
+  doc.documentElement.appendChild(doc.body);
+
+  const sidebar = doc.createElement('aside');
+  sidebar.setAttribute('data-testid', 'sidebar');
+  sidebar._computedBg = sidebarBg;
+  doc.body.appendChild(sidebar);
+
+  const row = doc.createElement('div');
+  row.className = 'agy-sidebar-row';
+  row.setAttribute('role', 'button'); // 模拟宿主行本体带 role="button"
+  row.setAttribute('data-conversation-id', 'conv-1');
+  const link = doc.createElement('a');
+  link.setAttribute('href', '/c/conv-1');
+  link.textContent = '项目清理与代码合并检查';
+  row.appendChild(link);
+
+  const actions = doc.createElement('div');
+  actions.className = 'agy-row-actions';
+  const archiveBtn = doc.createElement('button');
+  archiveBtn.setAttribute('data-testid', 'conversation-archive-button');
+  actions.appendChild(archiveBtn);
+  row.appendChild(actions);
+  sidebar.appendChild(row);
+
+  const ptCard = doc.createElement('div');
+  ptCard.className = 'pt-run-hover-card';
+  ptCard.setAttribute('data-testid', 'agy-sidebar-hover-card');
+  ptCard.setAttribute('data-open', 'true');
+  doc.body.appendChild(ptCard);
+
+  const nativeTip = doc.createElement('div');
+  nativeTip.id = 'native-row-tip-1';
+  nativeTip.textContent = '项目清理与代码合并检查 · Updated 1m ago';
+  doc.body.appendChild(nativeTip);
+  link.setAttribute('aria-describedby', 'native-row-tip-1');
+
+  const observers = [];
+  class FakeMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.observed.push({ target, opts });
+    }
+    disconnect() {
+      this.observed = [];
+    }
+    trigger(records = []) {
+      this.cb(records, this);
+    }
+  }
+
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    requestAnimationFrame: fn => setTimeout(fn, 0),
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle(el) {
+      return {
+        backgroundColor: el?._computedBg || 'rgba(0, 0, 0, 0)',
+        display: 'flex',
+        overflowX: 'visible',
+        overflow: 'visible'
+      };
+    }
+  };
+
+  const sandbox = {
+    window: win,
+    document: doc,
+    Element: FakeElement,
+    MutationObserver: FakeMutationObserver,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Map,
+    Set,
+    RegExp,
+    JSON
+  };
+  sandbox.globalThis = sandbox;
+
+  vm.runInNewContext(ENHANCER_SOURCE, sandbox);
+  const api = sandbox.__AGY_SESSION_SPOTLIGHT__;
+  return { api, doc, win, row, link, archiveBtn, ptCard, nativeTip, observers };
+}
+
+test('parses space-separated opaque sidebar rgb and suppresses competing hover cards without breaking role=button rows', async () => {
+  const { api, doc, row, link, archiveBtn, ptCard, nativeTip } = createFakeEnv({
+    sidebarBg: 'rgb(245 246 248 / 1)'
+  });
+
+  try {
+    api.updateState({
+      settings: { enabled: true, showHoverDuration: true, showInlineTimer: true, language: 'zh-CN' },
+      sessions: [{
+        id: 'conv-1',
+        title: '项目清理与代码合并检查',
+        status: 'running',
+        activityKind: 'background',
+        activeTurnStartedAtMs: Date.now() - 65_000,
+        model: 'Gemini 4 Neon (XHigh)',
+        turnCount: 3,
+        telemetry: { totalTokens: 1_200_000, inputTokens: 80_000, outputTokens: 20_000, cacheReadTokens: 1_100_000, cacheHitPercent: 93.2, avgTps: 140.5, avgTtftMs: 920, costUsd: 0.48, requestCount: 12 }
+      }]
+    });
+
+    // 1. 空格语法 rgb(245 246 248 / 1) 正确解析为真实不透明底色
+    assert.equal(doc.documentElement.style.getPropertyValue('--agy-sp-opaque-base'), 'rgb(245, 246, 248)');
+
+    // 2. 悬停在带 role="button" 行的标题链接上，立即压制竞争卡片与 aria-describedby 原生 Tooltip
+    doc.dispatch('pointerover', { target: link });
+    assert.equal(ptCard.getAttribute('data-agy-sp-suppressed-tip'), 'true');
+    assert.equal(nativeTip.getAttribute('data-agy-sp-suppressed-tip'), 'true');
+
+    // 等待 140ms 浮卡打开
+    await new Promise(r => setTimeout(r, 170));
+    const spCard = doc.querySelector('.agy-sp-hover-card');
+    assert.equal(spCard?.getAttribute('data-open'), 'true');
+    assert.equal(spCard?.getAttribute('data-compact'), 'false');
+
+    // 3. 移入行内快捷归档按钮时，自动收起浮卡并恢复压制状态
+    doc.dispatch('pointerover', { target: archiveBtn });
+    assert.equal(spCard?.getAttribute('data-open'), 'false');
+    assert.equal(ptCard.getAttribute('data-agy-sp-suppressed-tip'), null);
+    assert.equal(nativeTip.getAttribute('data-agy-sp-suppressed-tip'), null);
+
+    // 4. 移回标题区后再次压制，离开行后彻底还原
+    doc.dispatch('pointerover', { target: link });
+    assert.equal(ptCard.getAttribute('data-agy-sp-suppressed-tip'), 'true');
+    doc.dispatch('pointerout', { target: row, relatedTarget: doc.body });
+    assert.equal(ptCard.getAttribute('data-agy-sp-suppressed-tip'), null);
+    assert.equal(nativeTip.getAttribute('data-agy-sp-suppressed-tip'), null);
+  } finally {
+    api.destroy();
+  }
+});
+
+test('ignores semi-transparent sidebar background and falls back to opaque theme base', () => {
+  const { api, doc } = createFakeEnv({ sidebarBg: 'rgba(247, 247, 248, 0.5)' });
+  try {
+    assert.equal(doc.documentElement.style.getPropertyValue('--agy-sp-opaque-base'), '#f7f7f8');
+  } finally {
+    api.destroy();
+  }
+});
