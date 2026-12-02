@@ -548,3 +548,106 @@ test('createSessionTracker pauses duration in waiting state on ask_question and 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('tracks active-to-idle completion transitions and clears on ackCompleted', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sp-completed-'));
+  try {
+    const t0 = Date.parse('2026-12-02T11:00:00Z');
+    const t1 = Date.parse('2026-12-02T11:01:45Z');
+    let apiState = 'RUN_STATE_RUNNING';
+
+    writeTranscript(dir, 'conv-job', [
+      {
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(t0).toISOString(),
+        content: '<USER_REQUEST>\n运行完整回归测试\n</USER_REQUEST>'
+      }
+    ], new Date(t0));
+
+    writeTranscript(dir, 'conv-old', [
+      {
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(t0 - 3600_000).toISOString(),
+        content: '<USER_REQUEST>\n历史旧任务\n</USER_REQUEST>'
+      },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(t0 - 3500_000).toISOString(),
+        content: '已完成。',
+        tool_calls: []
+      }
+    ], new Date(t0 - 3500_000));
+
+    const mockFetch = async () => ({
+      ok: true,
+      async json() {
+        return {
+          conversations: [
+            {
+              id: 'conv-job',
+              metadata: { createTime: new Date(t0).toISOString() },
+              annotations: { title: '运行完整回归测试' },
+              state: { runState: apiState, updateTime: new Date(t1).toISOString() }
+            },
+            {
+              id: 'conv-old',
+              metadata: { createTime: new Date(t0 - 3600_000).toISOString() },
+              annotations: { title: '历史旧任务' },
+              state: { runState: 'RUN_STATE_IDLE', updateTime: new Date(t0 - 3500_000).toISOString() }
+            }
+          ]
+        };
+      }
+    });
+
+    const tracker = createSessionTracker({
+      appDataDir: dir,
+      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5387', ANTIGRAVITY_CSRF_TOKEN: 'secret' },
+      fetchImpl: mockFetch
+    });
+
+    // 1. 首次快照：conv-job 运行中，conv-old 空闲（不应被误标为刚完成）
+    const snap1 = await tracker.snapshot({ nowMs: t0 + 30_000, lang: 'zh-CN' });
+    const job1 = snap1.sessions.find(s => s.id === 'conv-job');
+    const old1 = snap1.sessions.find(s => s.id === 'conv-old');
+    assert.equal(job1.status, 'running');
+    assert.equal(job1.completedAtMs, null);
+    assert.equal(old1.completedAtMs, null);
+
+    // 2. conv-job 完成后转为 IDLE，应记录 completedAtMs 且排在普通历史会话之前
+    apiState = 'RUN_STATE_IDLE';
+    const { appendFileSync } = await import('node:fs');
+    const jobLog = join(dir, 'brain', 'conv-job', '.system_generated', 'logs', 'transcript.jsonl');
+    appendFileSync(jobLog, `${JSON.stringify({
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      created_at: new Date(t1).toISOString(),
+      content: '全部测试通过。',
+      tool_calls: []
+    })}\n`, 'utf8');
+    utimesSync(jobLog, new Date(t1), new Date(t1));
+
+    const snap2 = await tracker.snapshot({ nowMs: t1 + 2000, lang: 'zh-CN' });
+    assert.equal(snap2.completedCount, 1);
+    const job2 = snap2.sessions.find(s => s.id === 'conv-job');
+    assert.equal(job2.status, 'idle');
+    assert.equal(job2.completedAtMs, t1);
+    assert.equal(job2.lastTurnDurationMs, 105_000);
+    assert.equal(snap2.sessions[0].id, 'conv-job');
+
+    // 3. 用户点击已读后，completedAtMs 清零
+    assert.equal(tracker.ackCompleted('conv-job'), true);
+    const snap3 = await tracker.snapshot({ nowMs: t1 + 5000, lang: 'zh-CN' });
+    assert.equal(snap3.completedCount, 0);
+    assert.equal(snap3.sessions.find(s => s.id === 'conv-job').completedAtMs, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

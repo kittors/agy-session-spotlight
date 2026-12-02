@@ -362,3 +362,62 @@ test('ignores semi-transparent sidebar background and falls back to opaque theme
     api.destroy();
   }
 });
+
+test('transitions running background session to green completed state, mutes native age, and clears on row click', () => {
+  const { api, doc, win, row, link } = createFakeEnv({ sidebarBg: 'rgb(247, 247, 248)' });
+  win.location = { pathname: '/c/other-session' };
+  doc.hasFocus = () => true;
+
+  // 在行尾挂一个原生相对时间节点（任务完成后由宿主恢复显示）
+  const ageEl = doc.createElement('span');
+  ageEl.textContent = '1m';
+  ageEl._rect = { left: 205, top: 24, right: 230, bottom: 44, width: 25, height: 20 };
+
+  try {
+    const t0 = Date.now() - 95_000;
+    // 1. 先处于运行中（蓝色）
+    api.updateState({
+      settings: { enabled: true, showInlineTimer: true, showHoverDuration: true, highlightCompleted: true, language: 'zh-CN' },
+      sessions: [{
+        id: 'conv-1',
+        title: '项目清理与代码合并检查',
+        status: 'running',
+        activityKind: 'main',
+        runStateSource: 'api',
+        activeTurnStartedAtMs: t0
+      }]
+    });
+    assert.equal(row.getAttribute('data-agy-sp-running'), 'true');
+    assert.equal(row.getAttribute('data-agy-sp-status'), 'running');
+
+    // 2. 任务结束进入 idle，宿主行尾出现原生相对时间 "1m" -> 应自动切换为翡翠绿 completed 态并静默隐藏原生 "1m"
+    row.appendChild(ageEl);
+    api.updateState({
+      sessions: [{
+        id: 'conv-1',
+        title: '项目清理与代码合并检查',
+        status: 'idle',
+        activityKind: 'idle',
+        runStateSource: 'api',
+        completedAtMs: Date.now(),
+        lastTurnDurationMs: 95_000
+      }]
+    });
+    assert.equal(row.getAttribute('data-agy-sp-running'), 'true');
+    assert.equal(row.getAttribute('data-agy-sp-status'), 'completed');
+    assert.equal(ageEl.getAttribute('data-agy-sp-muted-age'), 'true');
+    const badge = row.querySelector('.agy-sp-inline-timer');
+    assert.equal(badge?.getAttribute('data-status'), 'completed');
+    assert.equal(badge?.textContent, '✓ 01:35');
+
+    // 3. 用户点击该行查看 -> 立即清除绿色高亮与胶囊，并完整还原原生 "1m"
+    doc.dispatch('click', { target: link });
+    api.updateState({});
+    assert.equal(row.getAttribute('data-agy-sp-running'), null);
+    assert.equal(row.getAttribute('data-agy-sp-status'), null);
+    assert.equal(ageEl.getAttribute('data-agy-sp-muted-age'), null);
+    assert.equal(row.querySelector('.agy-sp-inline-timer'), null);
+  } finally {
+    api.destroy();
+  }
+});

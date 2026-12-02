@@ -47,3 +47,16 @@
   background: #f59e0b;
   box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
 }
+
+/* 任务已完成待查看（Unread / Completed）状态自动切换为柔和翡翠绿 */
+.agy-sidebar-row[data-agy-sb-state="unread"],
+.pt-run-item[data-agy-sb-state="unread"] {
+  background: color-mix(in srgb, #10b981 10%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #10b981 30%, transparent);
+}
+
+.agy-sidebar-row[data-agy-sb-state="unread"]::before,
+.pt-run-item[data-agy-sb-state="unread"]::before {
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.46);
+}

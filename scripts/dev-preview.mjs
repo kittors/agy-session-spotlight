@@ -33,11 +33,12 @@ function buildPureHistorySessions(now) {
       model: 'Gemini 4 Neon (XHigh)',
       promptTitle: 'Verify token refresh race condition under concurrent requests',
       activeTurnStartedAtMs: null,
-      lastTurnStartedAtMs: now - 3 * 3600 * 1000 - 42000,
-      lastTurnCompletedAtMs: now - 3 * 3600 * 1000,
-      lastTurnDurationMs: 42000,
+      completedAtMs: now - 45_000,
+      lastTurnStartedAtMs: now - 45_000 - 134_000,
+      lastTurnCompletedAtMs: now - 45_000,
+      lastTurnDurationMs: 134_000,
       totalTaskDurationMs: 315000,
-      updatedAtMs: now - 3 * 3600 * 1000,
+      updatedAtMs: now - 45_000,
       telemetry: {
         totalTokens: 2180000,
         inputTokens: 164000,
@@ -825,6 +826,16 @@ const server = createServer(async (req, res) => {
     const settings = settingsStore.update(patch);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ ok: true, settings, bridge: { connected: true, attachedCount: 1 } }));
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/ack-completed') {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : {};
+    tracker.ackCompleted(body?.conversationId);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true }));
     return;
   }
 
