@@ -7,16 +7,146 @@ import { createSessionTracker } from '../lib/session-tracker.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const PKG_VERSION = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf8')).version || '0.1.0';
 const ENHANCER_JS = readFileSync(join(ROOT_DIR, 'lib', 'native-sidebar-enhancer.js'), 'utf8');
 const PORT = Number(process.env.PORT || 4177);
 
 const settingsStore = createSettingsStore();
 const tracker = createSessionTracker();
 
-const demoStartedA = Date.now() - 154 * 1000; // 2分34秒前开始
-const demoStartedB = Date.now() - 48 * 1000;  // 48秒前开始
+const demoStartedA = Date.now() - 313 * 1000; // 05:13 前开始
+const demoStartedB = Date.now() - 166 * 1000; // 02:46 前开始
 
-function buildDemoSessions(realSessions) {
+function buildPureHistorySessions(now) {
+  return [
+    {
+      id: 'demo-idle-auth',
+      title: 'OAuth2 PKCE Refresh Token Rotation',
+      projectId: 'api-gateway',
+      status: 'idle',
+      activityKind: 'idle',
+      runStateSource: 'api',
+      turnCount: 6,
+      currentTurnNumber: 6,
+      currentTurnToolCalls: 9,
+      currentStage: '',
+      model: 'Gemini 4 Neon (XHigh)',
+      promptTitle: 'Verify token refresh race condition under concurrent requests',
+      activeTurnStartedAtMs: null,
+      lastTurnStartedAtMs: now - 3 * 3600 * 1000 - 42000,
+      lastTurnCompletedAtMs: now - 3 * 3600 * 1000,
+      lastTurnDurationMs: 42000,
+      totalTaskDurationMs: 315000,
+      updatedAtMs: now - 3 * 3600 * 1000,
+      telemetry: {
+        totalTokens: 2180000,
+        inputTokens: 164000,
+        cacheReadTokens: 1982000,
+        outputTokens: 34000,
+        cacheHitPercent: 92.4,
+        avgTps: 128.6,
+        avgTtftMs: 1210,
+        costUsd: 1.2993,
+        requestCount: 22
+      }
+    },
+    {
+      id: 'demo-idle-cache',
+      title: 'Redis Cluster Connection Pool Tuning',
+      projectId: 'api-gateway',
+      status: 'idle',
+      activityKind: 'idle',
+      runStateSource: 'api',
+      turnCount: 4,
+      currentTurnNumber: 4,
+      currentTurnToolCalls: 5,
+      currentStage: '',
+      model: 'Gemini 4 Neon (High)',
+      promptTitle: 'Reduce tail latency when idle connections recycle',
+      activeTurnStartedAtMs: null,
+      lastTurnStartedAtMs: now - 7 * 3600 * 1000 - 28000,
+      lastTurnCompletedAtMs: now - 7 * 3600 * 1000,
+      lastTurnDurationMs: 28000,
+      totalTaskDurationMs: 146000,
+      updatedAtMs: now - 7 * 3600 * 1000,
+      telemetry: {
+        totalTokens: 960000,
+        inputTokens: 82000,
+        cacheReadTokens: 861000,
+        outputTokens: 17000,
+        cacheHitPercent: 91.3,
+        avgTps: 119.2,
+        avgTtftMs: 980,
+        costUsd: 0.6302,
+        requestCount: 11
+      }
+    },
+    {
+      id: 'demo-idle-table',
+      title: 'Virtual Table Keyboard Navigation',
+      projectId: 'web-dashboard',
+      status: 'idle',
+      activityKind: 'idle',
+      runStateSource: 'api',
+      turnCount: 3,
+      currentTurnNumber: 3,
+      currentTurnToolCalls: 4,
+      currentStage: '',
+      model: 'Gemini 4 Hydrogen (High)',
+      promptTitle: 'Add Home/End and PageUp/PageDown focus support',
+      activeTurnStartedAtMs: null,
+      lastTurnStartedAtMs: now - 14 * 3600 * 1000 - 19000,
+      lastTurnCompletedAtMs: now - 14 * 3600 * 1000,
+      lastTurnDurationMs: 19000,
+      totalTaskDurationMs: 84000,
+      updatedAtMs: now - 14 * 3600 * 1000,
+      telemetry: {
+        totalTokens: 612000,
+        inputTokens: 61000,
+        cacheReadTokens: 539000,
+        outputTokens: 12000,
+        cacheHitPercent: 89.8,
+        avgTps: 144.8,
+        avgTtftMs: 740,
+        costUsd: 0.2219,
+        requestCount: 9
+      }
+    },
+    {
+      id: 'demo-idle-theme',
+      title: 'Dark Mode Contrast & Token Audit',
+      projectId: 'web-dashboard',
+      status: 'idle',
+      activityKind: 'idle',
+      runStateSource: 'api',
+      turnCount: 5,
+      currentTurnNumber: 5,
+      currentTurnToolCalls: 6,
+      currentStage: '',
+      model: 'Gemini 4 Neon (XHigh)',
+      promptTitle: 'Align popover elevation and subtle border contrast with native shell',
+      activeTurnStartedAtMs: null,
+      lastTurnStartedAtMs: now - 2 * 86400 * 1000 - 34000,
+      lastTurnCompletedAtMs: now - 2 * 86400 * 1000,
+      lastTurnDurationMs: 34000,
+      totalTaskDurationMs: 212000,
+      updatedAtMs: now - 2 * 86400 * 1000,
+      telemetry: {
+        totalTokens: 1340000,
+        inputTokens: 109000,
+        cacheReadTokens: 1209000,
+        outputTokens: 22000,
+        cacheHitPercent: 91.7,
+        avgTps: 131.5,
+        avgTtftMs: 1090,
+        costUsd: 0.8384,
+        requestCount: 15
+      }
+    }
+  ];
+}
+
+function buildDemoSessions(realSessions, { pure = false } = {}) {
   const now = Date.now();
   const demoRunning = [
     {
@@ -29,7 +159,7 @@ function buildDemoSessions(realSessions) {
       turnCount: 3,
       currentTurnNumber: 3,
       currentTurnToolCalls: 7,
-      currentStage: '运行终端命令',
+      currentStage: 'Running command',
       model: 'Gemini 4 Neon (XHigh)',
       promptTitle: 'Audit upstream retry logs and fix exponential backoff jitter',
       activeTurnStartedAtMs: demoStartedA,
@@ -61,7 +191,7 @@ function buildDemoSessions(realSessions) {
       turnCount: 2,
       currentTurnNumber: 2,
       currentTurnToolCalls: 4,
-      currentStage: '等待后台任务完成 (1)',
+      currentStage: 'Waiting for background task (1)',
       model: 'Gemini 4 Neon (XHigh)',
       promptTitle: 'Optimize large dataset bar chart frame rate and verify zoom interaction',
       activeTurnStartedAtMs: demoStartedB,
@@ -83,6 +213,10 @@ function buildDemoSessions(realSessions) {
       }
     }
   ];
+
+  if (pure) {
+    return [...demoRunning, ...buildPureHistorySessions(now)];
+  }
 
   const mappedReal = realSessions.slice(0, 12).map((s, idx) => ({
     ...s,
@@ -405,7 +539,12 @@ function renderWorkbenchHtml() {
             link.addEventListener('click', e => e.preventDefault());
             row.appendChild(link);
 
-            if (item.status === 'running') {
+            if (item.status === 'running' && item.activityKind === 'background') {
+              const term = document.createElement('span');
+              term.style.cssText = 'display:inline-flex;align-items:center;color:var(--muted-foreground);flex:none;';
+              term.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>';
+              row.appendChild(term);
+            } else if (item.status === 'running') {
               const dots = document.createElement('span');
               dots.className = 'sb-native-dots';
               dots.innerHTML = '<span></span><span></span><span></span><span></span>';
@@ -421,8 +560,13 @@ function renderWorkbenchHtml() {
         }
       }
 
+      const pureMode = new URLSearchParams(window.location.search).get('pure') === '1';
+      if (pureMode) {
+        auxFrame.src = '/panel?theme=light&pure=1';
+      }
+
       async function refresh() {
-        const res = await fetch('/api/state?demo=' + (demoMode ? '1' : '0'));
+        const res = await fetch('/api/state?demo=' + (demoMode ? '1' : '0') + (pureMode ? '&pure=1' : ''));
         const data = await res.json();
         renderMockSidebar(data.sessions || []);
         window.__AGY_SESSION_SPOTLIGHT__?.updateState?.({
@@ -484,7 +628,7 @@ const server = createServer(async (req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/panel') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(renderPanelHtml({ version: '0.1.0-preview', standalone: true }));
+    res.end(renderPanelHtml({ version: `${PKG_VERSION}-preview`, standalone: true }));
     return;
   }
 
@@ -496,12 +640,15 @@ const server = createServer(async (req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/api/state') {
     const settings = settingsStore.get();
-    const snap = await tracker.snapshot({ lang: settings.language, useApi: false });
-    const useDemo = url.searchParams.get('demo') !== '0';
-    const sessions = useDemo ? buildDemoSessions(snap.sessions) : snap.sessions;
+    const isPure = url.searchParams.get('pure') === '1' || req.headers.referer?.includes('pure=1');
+    const snap = isPure
+      ? { sessions: [] }
+      : await tracker.snapshot({ lang: settings.language, useApi: false });
+    const useDemo = url.searchParams.get('demo') !== '0' || isPure;
+    const sessions = useDemo ? buildDemoSessions(snap.sessions, { pure: isPure }) : snap.sessions;
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({
-      version: '0.1.0-preview',
+      version: `${PKG_VERSION}-preview`,
       settings,
       bridge: { connected: true, attachedCount: 1, reason: 'preview-sandbox' },
       apiConnected: false,

@@ -1,9 +1,19 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createNativeSidebarBridge } from '../../lib/native-bridge.mjs';
 import { startSidecarServer } from '../../lib/panel-ui.mjs';
 import { createSessionTracker } from '../../lib/session-tracker.mjs';
 import { createSettingsStore } from '../../lib/settings.mjs';
 
-const VERSION = process.env.AGY_SESSION_SPOTLIGHT_VERSION || '0.1.0';
+const PKG_VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json'), 'utf8')).version || '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+})();
+const VERSION = process.env.AGY_SESSION_SPOTLIGHT_VERSION || PKG_VERSION;
 
 async function main() {
   const settingsStore = createSettingsStore();

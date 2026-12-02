@@ -11,6 +11,12 @@
 
 A lightweight, zero-dependency Antigravity 2.0 plugin that makes **running conversations immediately stand out** in the sidebar and shows **token usage, cache hit rate, estimated cost, average throughput, and task duration on hover** — designed to match Antigravity's native light and dark UI.
 
+## Preview
+
+| Light Mode · Active Highlight & Hover Telemetry Card | Dark Mode · Background Task (`>_`) & Sidecar Controls |
+| :---: | :---: |
+| ![Light mode sidebar highlight and hover telemetry card](./docs/images/preview-light-hover.png) | ![Dark mode background task highlight and sidecar settings](./docs/images/preview-dark.png) |
+
 ## Features
 
 - **Native-Matched Sidebar Highlighting**
