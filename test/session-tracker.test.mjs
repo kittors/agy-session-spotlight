@@ -651,3 +651,100 @@ test('tracks active-to-idle completion transitions and clears on ackCompleted', 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('clears research subagents on sender receipt without COMPLETED keyword and handles new server restart notice', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sp-subagent-end-'));
+  try {
+    const t0 = Date.parse('2026-12-02T13:56:55Z');
+    const tReply = Date.parse('2026-12-02T14:07:52Z');
+    const tDone = Date.parse('2026-12-02T14:08:50Z');
+    const nowMs = Date.parse('2026-12-02T14:10:00Z');
+    const subId = 'ff5dad5d-a34b-401f-bc62-333ecb1fa370';
+
+    writeTranscript(dir, 'conv-review', [
+      {
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(t0).toISOString(),
+        content: '<USER_REQUEST>\n全仓库代码审查\n</USER_REQUEST>'
+      },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(t0 + 1000).toISOString(),
+        content: '派出只读审查子代理。',
+        tool_calls: [{ name: 'invoke_subagent', args: { TypeName: 'research', Role: 'Code Reviewer' } }]
+      },
+      {
+        step_index: 2,
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: new Date(t0 + 2000).toISOString(),
+        content: `Created the following subagent:\n{\n  "conversationId": "${subId}"\n}`
+      },
+      {
+        step_index: 3,
+        type: 'SYSTEM_MESSAGE',
+        status: 'DONE',
+        created_at: new Date(tReply).toISOString(),
+        content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-02T06:07:52Z sender=${subId} priority=MESSAGE_PRIORITY_HIGH content=审查完毕，发现 3 处 P0 问题。\n</SYSTEM_MESSAGE>`
+      },
+      {
+        step_index: 4,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(tDone).toISOString(),
+        content: '全部审查已完成并汇总。',
+        tool_calls: []
+      }
+    ], new Date(tDone));
+
+    // 新版重启通知文案（不含 "subagents and"）也应清空遗留任务
+    writeTranscript(dir, 'conv-restart', [
+      {
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(t0).toISOString(),
+        content: '<USER_REQUEST>\n运行构建\n</USER_REQUEST>'
+      },
+      {
+        step_index: 1,
+        type: 'GENERIC',
+        status: 'RUNNING',
+        created_at: new Date(t0 + 1000).toISOString(),
+        content: 'Tool is running as a background task with task id: conv-restart/task-1'
+      },
+      {
+        step_index: 2,
+        type: 'SYSTEM_MESSAGE',
+        status: 'DONE',
+        created_at: new Date(tReply).toISOString(),
+        content: '[Notice] All your background tasks have been stopped due to server restart.'
+      },
+      {
+        step_index: 3,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(tDone).toISOString(),
+        content: '服务已重启结束。',
+        tool_calls: []
+      }
+    ], new Date(tDone));
+
+    const tracker = createSessionTracker({ appDataDir: dir, env: {} });
+    const snap = await tracker.snapshot({ nowMs, useApi: false });
+
+    const review = snap.sessions.find(s => s.id === 'conv-review');
+    assert.equal(review.status, 'idle');
+    assert.equal(review.activeSubagentCount, 0);
+
+    const restarted = snap.sessions.find(s => s.id === 'conv-restart');
+    assert.equal(restarted.status, 'idle');
+    assert.equal(restarted.activeBgTaskCount, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

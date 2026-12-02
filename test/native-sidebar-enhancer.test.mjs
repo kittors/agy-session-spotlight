@@ -421,3 +421,71 @@ test('transitions running background session to green completed state, mutes nat
     api.destroy();
   }
 });
+
+test('does not misclassify trailing unread SVG badge as running terminal icon and turns green immediately without clicking', () => {
+  const { api, doc, win, row } = createFakeEnv({ sidebarBg: 'rgb(247, 247, 248)' });
+  win.location = { pathname: '/c/other-session' };
+  doc.hasFocus = () => true;
+
+  try {
+    // 1. 先处于运行中（蓝色）
+    api.updateState({
+      settings: { enabled: true, showInlineTimer: true, showHoverDuration: true, highlightCompleted: true, language: 'zh-CN' },
+      sessions: [{
+        id: 'conv-1',
+        title: 'Today Accomplishments Summary',
+        status: 'running',
+        activityKind: 'subagent',
+        runStateSource: 'background',
+        activeTurnStartedAtMs: Date.now() - 831_000
+      }]
+    });
+    assert.equal(row.getAttribute('data-agy-sp-status'), 'running');
+
+    // 2. 后台任务结束，宿主在行尾显示一个未读小圆点 SVG（非 >_ 终端图标），此时用户尚未点击该项
+    const unreadSvg = doc.createElement('svg');
+    unreadSvg._rect = { left: 215, top: 28, right: 227, bottom: 40, width: 12, height: 12 };
+    const dotCircle = doc.createElement('circle');
+    unreadSvg.appendChild(dotCircle);
+    row.appendChild(unreadSvg);
+
+    api.updateState({
+      sessions: [{
+        id: 'conv-1',
+        title: 'Today Accomplishments Summary',
+        status: 'idle',
+        activityKind: 'idle',
+        runStateSource: 'api',
+        completedAtMs: Date.now(),
+        lastTurnDurationMs: 831_000
+      }]
+    });
+
+    // 无需点击即自动转为翡翠绿 completed，且绝不被误判成 running
+    assert.equal(row.getAttribute('data-agy-sp-running'), 'true');
+    assert.equal(row.getAttribute('data-agy-sp-status'), 'completed');
+    assert.equal(row.querySelector('.agy-sp-inline-timer')?.textContent, '✓ 13:51');
+
+    // 3. 若换回标准 >_ 终端 SVG（polyline + line），仍应精准识别为 background 运行态
+    unreadSvg.remove();
+    const termSvg = doc.createElement('svg');
+    termSvg._rect = { left: 214, top: 28, right: 228, bottom: 42, width: 14, height: 14 };
+    termSvg.appendChild(doc.createElement('polyline'));
+    termSvg.appendChild(doc.createElement('line'));
+    row.appendChild(termSvg);
+
+    api.updateState({
+      sessions: [{
+        id: 'conv-1',
+        title: 'Today Accomplishments Summary',
+        status: 'idle',
+        activityKind: 'idle',
+        runStateSource: 'api'
+      }]
+    });
+    assert.equal(row.getAttribute('data-agy-sp-running'), 'true');
+    assert.equal(row.getAttribute('data-agy-sp-status'), 'running');
+  } finally {
+    api.destroy();
+  }
+});
