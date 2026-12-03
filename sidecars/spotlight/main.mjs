@@ -78,7 +78,8 @@ async function main() {
   const bridge = createNativeSidebarBridge({
     getSettings: () => settingsStore.get(),
     getSnapshot: () => tracker.snapshot({ lang: settingsStore.get().language }),
-    onAckCompleted: id => tracker.ackCompleted(id)
+    onAckCompleted: id => tracker.ackCompleted(id),
+    onRequestTelemetry: id => tracker.requestTelemetry(id)
   });
 
   const server = await startSidecarServer({
@@ -88,7 +89,7 @@ async function main() {
     bridge
   });
 
-  bridge.start(2000);
+  bridge.start({ activeIntervalMs: 3000, idleIntervalMs: 6000 });
 
   let closing = false;
   let stopParentWatch = () => {};

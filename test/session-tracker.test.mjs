@@ -845,3 +845,133 @@ test('clears failed subagent reported via sender=system and keeps active backgro
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('deduplicates concurrent snapshots, throttles ListConversations RPCs, and backs off on errors', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sp-rpc-dedup-'));
+  try {
+    let fetchCount = 0;
+    let shouldFail = false;
+    let runState = 'RUN_STATE_IDLE';
+    const t0 = Date.parse('2026-12-03T01:00:00Z');
+
+    const mockFetch = async () => {
+      fetchCount++;
+      await new Promise(r => setTimeout(r, 15));
+      if (shouldFail) throw new Error('ls overloaded');
+      return {
+        ok: true,
+        async json() {
+          return {
+            conversations: [
+              {
+                id: 'conv-rpc',
+                metadata: { createTime: new Date(t0 - 60_000).toISOString() },
+                annotations: { title: '节流验证会话' },
+                state: { runState, updateTime: new Date(t0 - 10_000).toISOString() }
+              }
+            ]
+          };
+        }
+      };
+    };
+
+    const tracker = createSessionTracker({
+      appDataDir: dir,
+      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:58672', ANTIGRAVITY_CSRF_TOKEN: 'secret' },
+      fetchImpl: mockFetch,
+      apiActiveTtlMs: 3000,
+      apiIdleTtlMs: 8000,
+      snapshotActiveTtlMs: 2000,
+      snapshotIdleTtlMs: 4500
+    });
+
+    // 1. 并发发起 5 次 snapshot（模拟侧栏桥接 + 面板 + 多窗口撞车），只触发 1 次 ListConversations RPC
+    const batch = await Promise.all([
+      tracker.snapshot({ nowMs: t0 }),
+      tracker.snapshot({ nowMs: t0 }),
+      tracker.snapshot({ nowMs: t0 }),
+      tracker.snapshot({ nowMs: t0 }),
+      tracker.snapshot({ nowMs: t0 })
+    ]);
+    assert.equal(fetchCount, 1);
+    assert.equal(batch[0], batch[4]);
+
+    // 2. 空闲态 5 秒后再次请求：snapshot 缓存过期会重算，但官方 API 仍在 8 秒空闲节流期内，依然不打 language_server
+    await tracker.snapshot({ nowMs: t0 + 5000 });
+    assert.equal(fetchCount, 1);
+
+    // 3. 满 8 秒后才再次请求官方 API，此时切换为运行态
+    runState = 'RUN_STATE_RUNNING';
+    const activeSnap = await tracker.snapshot({ nowMs: t0 + 8000 });
+    assert.equal(fetchCount, 2);
+    assert.equal(activeSnap.runningCount, 1);
+
+    // 4. 运行态在 2 秒内命中 snapshot 缓存（不打 RPC）；满 3 秒后触发新一次 RPC 且遇到错误进入退避窗口
+    await tracker.snapshot({ nowMs: t0 + 9500 });
+    assert.equal(fetchCount, 2);
+
+    shouldFail = true;
+    const stickySnap = await tracker.snapshot({ nowMs: t0 + 11_000 });
+    assert.equal(fetchCount, 3);
+    assert.equal(stickySnap.apiConnected, true);
+
+    // 退避期（6 秒内）即使超过 3 秒也不反复轰炸故障中的 language_server
+    await tracker.snapshot({ nowMs: t0 + 14_500 });
+    assert.equal(fetchCount, 3);
+
+    // 满 6 秒退避后恢复探测
+    shouldFail = false;
+    await tracker.snapshot({ nowMs: t0 + 17_500 });
+    assert.equal(fetchCount, 4);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('streams multi-chunk (>64KB) transcripts with multibyte Chinese characters accurately in O(1) turn state', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sp-stream-chunk-'));
+  try {
+    const t0 = Date.parse('2026-12-03T01:00:00Z');
+    const lines = [];
+    // 写入 20 轮含大量中文内容的记录，总字节超过 150 KB（横跨 3 个 64KB 读取块）
+    const filler = '中文性能排查记录与流式分块边界校验'.repeat(220);
+    for (let i = 0; i < 20; i++) {
+      const start = t0 + i * 60_000;
+      const end = start + 15_000;
+      lines.push({
+        step_index: i * 2,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(start).toISOString(),
+        content: `<USER_REQUEST>\n第 ${i + 1} 轮任务：${filler}\n</USER_REQUEST>`
+      });
+      lines.push({
+        step_index: i * 2 + 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(end).toISOString(),
+        model: 'gemini-4-neon',
+        input_tokens: 100,
+        cache_read_tokens: 900,
+        output_tokens: 50,
+        content: `第 ${i + 1} 轮完成总结：${filler}`,
+        tool_calls: []
+      });
+    }
+    const lastEnd = t0 + 19 * 60_000 + 15_000;
+    writeTranscript(dir, 'conv-huge', lines, new Date(lastEnd));
+
+    const tracker = createSessionTracker({ appDataDir: dir, env: {} });
+    const snap = await tracker.snapshot({ nowMs: lastEnd + 60_000, useApi: false });
+    const conv = snap.sessions.find(s => s.id === 'conv-huge');
+    assert.ok(conv, 'huge streamed transcript should parse');
+    assert.equal(conv.turnCount, 20);
+    assert.equal(conv.totalTaskDurationMs, 20 * 15_000);
+    assert.equal(conv.lastTurnDurationMs, 15_000);
+    assert.match(conv.title, /^第 1 轮任务：中文性能排查记录/);
+    assert.equal(conv.telemetry.requestCount, 20);
+    assert.equal(conv.telemetry.totalTokens, 20 * 1050);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

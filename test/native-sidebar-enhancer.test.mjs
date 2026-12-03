@@ -787,3 +787,35 @@ test('omits opaque UUID projectId from hover card eyebrow while preserving reada
     api.destroy();
   }
 });
+
+test('scopes sidebar MutationObserver to sidebar container and queues on-demand DB telemetry once on hover', async () => {
+  const { api, doc, link, observers } = createFakeEnv();
+  const sidebar = doc.querySelector('aside');
+
+  try {
+    // 1. 常驻 DOM 观察器应仅绑定在侧栏容器 <aside> 上，避免聊天区流式输出高频唤醒 syncAll
+    const sidebarObserver = observers.find(o => o.observed.some(item => item.target === sidebar));
+    assert.ok(sidebarObserver, 'main MutationObserver should observe sidebar container instead of full document.body');
+
+    // 2. 悬停在未做 DB 预热（source=transcript）的历史会话时，按需入队一次且不重复请求
+    api.updateState({
+      settings: { enabled: true, showHoverDuration: true, showInlineTimer: true, language: 'zh-CN' },
+      sessions: [{
+        id: 'conv-1',
+        title: '历史空闲会话',
+        status: 'idle',
+        telemetry: { source: 'transcript', totalTokens: 1000, inputTokens: 200, outputTokens: 100, cacheReadTokens: 700, requestCount: 1 }
+      }]
+    });
+
+    doc.dispatch('pointerover', { target: link });
+    await new Promise(r => setTimeout(r, 170));
+    assert.deepEqual([...api.drainPendingTelemetryIds()], ['conv-1']);
+
+    // 再次刷新或悬停同一会话不应死循环重复入队
+    api.updateState({});
+    assert.deepEqual([...api.drainPendingTelemetryIds()], []);
+  } finally {
+    api.destroy();
+  }
+});
