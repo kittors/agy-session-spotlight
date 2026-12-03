@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { destroyLocalHttpAgent } from '../../lib/http-client.mjs';
 import { createNativeSidebarBridge } from '../../lib/native-bridge.mjs';
 import { startSidecarServer } from '../../lib/panel-ui.mjs';
 import { createSessionTracker } from '../../lib/session-tracker.mjs';
@@ -100,6 +101,7 @@ async function main() {
     const forceTimer = setTimeout(() => process.exit(0), 1500);
     forceTimer.unref?.();
     await Promise.allSettled([bridge.stop(), server.close()]);
+    destroyLocalHttpAgent();
     process.exit(0);
   };
 

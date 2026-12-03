@@ -4,7 +4,7 @@
     "main.mjs"
   ],
   "env": {
-    "AGY_SESSION_SPOTLIGHT_VERSION": "0.1.4",
+    "AGY_SESSION_SPOTLIGHT_VERSION": "0.1.5",
     "NODE_USE_ENV_PROXY": "0"
   },
   "restart_policy": "always",

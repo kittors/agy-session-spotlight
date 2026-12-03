@@ -975,3 +975,136 @@ test('streams multi-chunk (>64KB) transcripts with multibyte Chinese characters 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('uses native node:http keep-alive client by default for ListConversations and handles errors/timeouts cleanly', async () => {
+  const { createServer } = await import('node:http');
+  const { destroyLocalHttpAgent, requestLocalJson } = await import('../lib/http-client.mjs');
+  const { fetchOfficialConversations } = await import('../lib/session-tracker.mjs');
+
+  let reqCount = 0;
+  const server = createServer((req, res) => {
+    reqCount++;
+    if (req.url === '/error') {
+      res.writeHead(503, { 'Content-Type': 'text/plain' });
+      res.end('overloaded');
+      return;
+    }
+    if (req.url === '/slow') {
+      setTimeout(() => {
+        if (!res.destroyed) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('{}');
+        }
+      }, 200);
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      conversations: [
+        {
+          id: 'conv-http-1',
+          annotations: { title: '原生 HTTP 会话' },
+          state: { runState: 'RUN_STATE_RUNNING', updateTime: new Date().toISOString() }
+        }
+      ]
+    }));
+  });
+
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+
+  try {
+    // 1. 默认不传 fetchImpl 时走原生 node:http 成功获取会话列表
+    const res = await fetchOfficialConversations({
+      lsAddress: `127.0.0.1:${port}`,
+      csrfToken: 'tok-native'
+    });
+    assert.equal(res.available, true);
+    assert.equal(res.conversations.length, 1);
+    assert.equal(res.conversations[0].id, 'conv-http-1');
+
+    // 2. 非 200 响应干净排空，不挂死后续 keep-alive 复用请求
+    const errRes = await requestLocalJson({ url: `http://127.0.0.1:${port}/error` });
+    assert.equal(errRes.ok, false);
+    assert.equal(errRes.status, 503);
+
+    // 3. 超时立即中止返回 ok=false
+    const timeoutRes = await requestLocalJson({ url: `http://127.0.0.1:${port}/slow`, timeoutMs: 40 });
+    assert.equal(timeoutRes.ok, false);
+    assert.ok(reqCount >= 3);
+  } finally {
+    destroyLocalHttpAgent();
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('defers transcript parsing for old (>2h) tail sessions until hover requestTelemetry triggers on-demand hydration', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sp-lazy-old-'));
+  try {
+    const nowMs = Date.parse('2026-12-03T12:00:00Z');
+    const oldStart = nowMs - 5 * 3600_000;
+    const oldEnd = oldStart + 42_000;
+
+    // 构造 18 个历史空闲会话（第 18 个排在 RECENT_TRANSCRIPT_LIMIT=15 之外且已超过 2 小时）
+    const conversations = [];
+    for (let i = 0; i < 18; i++) {
+      const id = `conv-hist-${String(i).padStart(2, '0')}`;
+      conversations.push({
+        id,
+        metadata: { createTime: new Date(oldStart).toISOString() },
+        annotations: { title: `历史会话 ${i}` },
+        state: { runState: 'RUN_STATE_IDLE', updateTime: new Date(oldEnd - i * 1000).toISOString() }
+      });
+    }
+    const tailId = 'conv-hist-17';
+    writeTranscript(dir, tailId, [
+      {
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(oldStart).toISOString(),
+        content: '<USER_REQUEST>\n老历史会话任务\n</USER_REQUEST>'
+      },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: new Date(oldEnd).toISOString(),
+        model: 'gemini-4-neon',
+        input_tokens: 400,
+        cache_read_tokens: 3600,
+        output_tokens: 200,
+        content: '已完成。',
+        tool_calls: []
+      }
+    ], new Date(oldEnd));
+
+    const mockFetch = async () => ({
+      ok: true,
+      async json() { return { conversations }; }
+    });
+
+    const tracker = createSessionTracker({
+      appDataDir: dir,
+      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:58672', ANTIGRAVITY_CSRF_TOKEN: 'tok' },
+      fetchImpl: mockFetch
+    });
+
+    // 1. 首次冷快照：排在第 18 位的 5 小时前旧会话直接沿用官方 API 元数据，不白读大日志
+    const snap1 = await tracker.snapshot({ nowMs });
+    const tail1 = snap1.sessions.find(s => s.id === tailId);
+    assert.equal(tail1.title, '历史会话 17');
+    assert.equal(tail1.turnCount, 0);
+
+    // 2. 鼠标悬停触发 requestTelemetry(tailId) 后，立刻按需补齐完整轮次、耗时与 Token 遥测
+    assert.equal(tracker.requestTelemetry(tailId), true);
+    const snap2 = await tracker.snapshot({ nowMs: nowMs + 100 });
+    const tail2 = snap2.sessions.find(s => s.id === tailId);
+    assert.equal(tail2.turnCount, 1);
+    assert.equal(tail2.lastTurnDurationMs, 42_000);
+    assert.equal(tail2.telemetry.totalTokens, 4200);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

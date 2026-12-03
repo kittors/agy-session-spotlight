@@ -8,6 +8,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const JS_FILES = [
   'lib/format.mjs',
   'lib/settings.mjs',
+  'lib/http-client.mjs',
   'lib/telemetry.mjs',
   'lib/session-tracker.mjs',
   'lib/panel-ui.mjs',
