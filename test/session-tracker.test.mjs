@@ -1108,3 +1108,63 @@ test('defers transcript parsing for old (>2h) tail sessions until hover requestT
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('does not pull orphan subagent brain directories into main session list when official API is available', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sp-no-sub-thrash-'));
+  try {
+    const nowMs = Date.parse('2026-12-03T13:30:00Z');
+    const t0 = nowMs - 60_000;
+
+    // 主会话（存在于官方 API）
+    writeTranscript(dir, 'main-conv-1', [
+      {
+        step_index: 0,
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: new Date(t0).toISOString(),
+        content: '<USER_REQUEST>\n主会话任务\n</USER_REQUEST>'
+      }
+    ], new Date(t0));
+
+    // 30 个子代理目录（存在于本地 brain/，但官方 ListConversations 不会返回）
+    for (let i = 0; i < 30; i++) {
+      writeTranscript(dir, `subagent-${i}`, [
+        {
+          step_index: 0,
+          type: 'USER_INPUT',
+          status: 'DONE',
+          created_at: new Date(t0 + i * 100).toISOString(),
+          content: '<USER_REQUEST>\n子代理只读检索\n</USER_REQUEST>'
+        }
+      ], new Date(t0 + i * 100));
+    }
+
+    const mockFetch = async () => ({
+      ok: true,
+      async json() {
+        return {
+          conversations: [
+            {
+              id: 'main-conv-1',
+              metadata: { createTime: new Date(t0).toISOString() },
+              annotations: { title: '主会话任务' },
+              state: { runState: 'RUN_STATE_RUNNING', updateTime: new Date(nowMs - 5000).toISOString() }
+            }
+          ]
+        };
+      }
+    });
+
+    const tracker = createSessionTracker({
+      appDataDir: dir,
+      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:58672', ANTIGRAVITY_CSRF_TOKEN: 'tok' },
+      fetchImpl: mockFetch
+    });
+
+    const snap = await tracker.snapshot({ nowMs });
+    assert.deepEqual(snap.sessions.map(s => s.id), ['main-conv-1']);
+    assert.equal(snap.totalCount, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
